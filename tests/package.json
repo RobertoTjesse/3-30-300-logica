@@ -1,0 +1,5 @@
+{
+  "type": "module",
+  "main": "logic.test.mjs",
+  "description": "Lets `node --test tests/` (Node 22 treats the folder as a module) run logic.test.mjs."
+}

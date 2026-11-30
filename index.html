@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3-30-300 als logica</title>
+<meta name="description" content="De 3-30-300-regel letterlijk genomen: drie minimums die samen moeten kloppen. Waarheidstabel, Kleene-logica voor ontbrekende gegevens, wat een woning tegenhoudt en hoe gevoelig de uitkomst is voor elke drempel. Zuid-Holland, 1,8 miljoen woningen.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%230f172a%22/%3E%3Ccircle cx=%226%22 cy=%226.5%22 r=%223.2%22 fill=%22none%22 stroke=%22%2386efac%22 stroke-width=%221.3%22/%3E%3Ccircle cx=%2210%22 cy=%226.5%22 r=%223.2%22 fill=%22none%22 stroke=%22%235eead4%22 stroke-width=%221.3%22/%3E%3Ccircle cx=%228%22 cy=%2210%22 r=%223.2%22 fill=%22none%22 stroke=%22%237dd3fc%22 stroke-width=%221.3%22/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#inhoud">Naar de inhoud</a>
+
+<header class="top">
+  <div class="wrap">
+    <p class="eyebrow">Zuid-Holland · 1,8 miljoen woningen</p>
+    <h1>3-30-300 als logica</h1>
+    <p class="lead">De 3-30-300-regel bestaat uit drie minimums. Een woning voldoet pas als ze <b>alle drie</b> haalt:
+      minstens <b>3 bomen</b> in zicht, <b>én</b> minstens <b>30%</b> boomkronen binnen 500 m, <b>én</b> hoogstens
+      <b>300 m</b> lopen naar groen. Een gemiddelde zou een goede score een slechte laten verbergen. Deze pagina rekent
+      daarom met logica: per woning ja, nee of onbekend, en dan samen.</p>
+  </div>
+</header>
+
+<div class="bar" role="region" aria-label="Keuzes">
+  <div class="wrap bar-in">
+    <div class="field area">
+      <label for="sel-gem">Gebied</label>
+      <div class="selects">
+        <select id="sel-gem" aria-label="Gemeente"><option value="">Heel Zuid-Holland</option></select>
+        <select id="sel-wijk" aria-label="Wijk" hidden><option value="">Hele gemeente</option></select>
+        <select id="sel-buurt" aria-label="Buurt" hidden><option value="">Hele wijk</option></select>
+      </div>
+    </div>
+    <div class="field">
+      <span class="field-label" id="op-label">Samen</span>
+      <div class="seg" role="radiogroup" aria-labelledby="op-label">
+        <button type="button" role="radio" data-op="EN" aria-checked="true">EN</button>
+        <button type="button" role="radio" data-op="2v3" aria-checked="false">2 van 3</button>
+        <button type="button" role="radio" data-op="OF" aria-checked="false">OF</button>
+      </div>
+    </div>
+    <div class="field actions">
+      <button type="button" class="btn" id="reset" title="Drempels terug naar 3, 30 en 300 en operator EN">Terug naar 3·30·300</button>
+      <button type="button" class="btn" id="share" title="Kopieer een link naar deze weergave">Deel</button>
+    </div>
+  </div>
+</div>
+
+<main id="inhoud" class="wrap">
+  <div id="status" class="status" role="status" aria-live="polite">
+    <div class="spinner" aria-hidden="true"></div>
+    <span id="status-text">Gegevens laden (3,7 MB)…</span>
+  </div>
+
+  <section class="verdict card" aria-labelledby="verdict-h" hidden id="verdict">
+    <h2 id="verdict-h" class="sr-only">Uitkomst</h2>
+    <p class="big"><span id="v-aantal" class="num">–</span> <span id="v-pct" class="pct num"></span></p>
+    <p id="v-zin" class="v-zin"></p>
+    <p id="v-op" class="hint"></p>
+  </section>
+
+  <div id="app" hidden>
+    <section class="card" aria-labelledby="drempels-h">
+      <div class="card-head">
+        <h2 id="drempels-h">Drempels</h2>
+        <p class="hint">Sleep het bolletje of typ een waarde. De bovenste lijn is het aandeel woningen dat dit ene
+          criterium haalt. De onderste lijn is het aandeel dat de hele regel haalt als je alleen deze drempel verandert.</p>
+      </div>
+      <div class="panels">
+        <div class="panel" data-crit="bomen">
+          <div class="panel-head">
+            <h3><span class="crit-tag c-b">3</span> Bomen in zicht</h3>
+            <label class="num-in"><span class="sr-only">Drempel bomen, minstens</span>≥ <input type="number" id="in-bomen" min="0" max="20" step="1" inputmode="numeric"> bomen</label>
+          </div>
+          <div class="viz viz-drempel" id="viz-bomen" role="img" aria-label="Verdeling van het aantal zichtbare bomen met sleepbare drempel"></div>
+          <p class="panel-foot"><b class="num" id="pct-bomen">–</b> haalt dit criterium<span id="onb-bomen"></span></p>
+        </div>
+        <div class="panel" data-crit="kroon">
+          <div class="panel-head">
+            <h3><span class="crit-tag c-k">30</span> Kroon binnen 500 m</h3>
+            <label class="num-in"><span class="sr-only">Drempel kroonbedekking, minstens</span>≥ <input type="number" id="in-kroon" min="0" max="100" step="1" inputmode="numeric"> %</label>
+          </div>
+          <div class="viz viz-drempel" id="viz-kroon" role="img" aria-label="Verdeling van de kroonbedekking met sleepbare drempel"></div>
+          <p class="panel-foot"><b class="num" id="pct-kroon">–</b> haalt dit criterium<span id="onb-kroon"></span></p>
+        </div>
+        <div class="panel" data-crit="afstand">
+          <div class="panel-head">
+            <h3><span class="crit-tag c-a">300</span> Lopen naar groen</h3>
+            <label class="num-in"><span class="sr-only">Drempel loopafstand, hoogstens</span>≤ <input type="number" id="in-afstand" min="0" max="1275" step="25" inputmode="numeric"> m</label>
+          </div>
+          <div class="viz viz-drempel" id="viz-afstand" role="img" aria-label="Verdeling van de loopafstand naar groen met sleepbare drempel"></div>
+          <p class="panel-foot"><b class="num" id="pct-afstand">–</b> haalt dit criterium<span id="onb-afstand"></span></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="logica-h">
+      <div class="card-head">
+        <h2 id="logica-h">De drie samen</h2>
+        <p class="hint" id="op-zin">Alleen <b>EN</b> is de regel zelf. <b>2 van 3</b> en <b>OF</b> staan er om te zien hoeveel het uitmaakt.</p>
+      </div>
+      <div class="logic-grid">
+        <div>
+          <div class="viz viz-venn" id="viz-venn" role="img" aria-label="Venndiagram van de drie criteria met aantallen per gebied"></div>
+          <p class="hint" id="venn-onb"></p>
+        </div>
+        <div class="tt-wrap">
+          <table class="tt" id="tt">
+            <caption>Waarheidstabel. 1 = gehaald, 0 = niet, ? = onbekend.</caption>
+            <thead><tr><th scope="col" title="3 bomen">3</th><th scope="col" title="30% kroon">30</th><th scope="col" title="300 m">300</th><th scope="col" class="r">woningen</th><th scope="col" class="r">%</th><th scope="col" id="tt-op">EN</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="tegen-h">
+      <div class="card-head">
+        <h2 id="tegen-h">Wat houdt het tegen?</h2>
+        <p class="hint"><b>Mist precies één</b>: woningen die op één criterium na aan de regel voldoen, één stap ervan
+          af. <b>Voldoet als dit overal gehaald werd</b>: welk deel aan de regel zou voldoen als dat ene criterium bij
+          elke woning gehaald werd, de andere twee zoals ze zijn.</p>
+      </div>
+      <div class="viz viz-tegen" id="viz-tegen" role="img" aria-label="Staafdiagram: woningen die één criterium missen, en het aandeel dat zou voldoen als dat criterium overal gehaald werd"></div>
+      <p class="hint" id="tegen-zin"></p>
+    </section>
+
+    <section class="card" aria-labelledby="rang-h">
+      <div class="card-head">
+        <h2 id="rang-h">Ranglijst</h2>
+        <p class="hint" id="rang-zin">Elke stip is een gemeente, naar het aandeel woningen dat voldoet. Klik op een stip om het gebied te kiezen.</p>
+      </div>
+      <div class="rang-nav"><button type="button" class="btn small" id="rang-terug" hidden>← Alle gemeenten</button> <span id="rang-titel" class="rang-titel"></span></div>
+      <div class="viz viz-rang" id="viz-rang" role="img" aria-label="Ranglijst als stippen"></div>
+      <p class="hint" id="rang-klein"></p>
+      <details class="rang-tabel">
+        <summary>Ranglijst als tabel</summary>
+        <ol id="rang-lijst"></ol>
+      </details>
+    </section>
+  </div>
+
+  <section class="card uitleg" id="uitleg" aria-labelledby="uitleg-h">
+    <h2 id="uitleg-h">Uitleg</h2>
+
+    <h3>Wat deze pagina doet</h3>
+    <p>Voor elke woning in Zuid-Holland staan drie getallen klaar: hoeveel bomen je vanuit de gevel ziet, hoeveel
+      procent van de grond binnen 500 m onder boomkronen ligt, en hoe ver je moet lopen naar openbaar groen. Elke
+      drempel maakt van zo'n getal een ja of een nee. Dan telt de pagina hoe vaak elke combinatie voorkomt. Alles
+      rekent in je browser, bij elke verandering opnieuw over alle woningen.</p>
+
+    <h3>Waarom geen gemiddelde</h3>
+    <p>Konijnendijk stelt de regel als drie minimums. Een woning met 20 bomen voor de deur en een park op 2 km haalt de
+      regel niet. Bij een gemiddelde of een gewogen som zou die 20 bomen de 2 km goedmaken. Hier niet: EN is
+      streng. Daarom zie je ook wat een woning tegenhoudt. Mist een woning precies één criterium, dan weet je waar je moet zijn.</p>
+
+    <h3>Onbekend is geen nee</h3>
+    <p>Bij een paar honderd woningen weten we het aantal bomen niet (er is geen gevelring). We tellen die niet stil als
+      gehaald en ook niet als gemist. We rekenen met drie waarden: ja, nee en onbekend (de logica van Kleene). De
+      vuistregel: de uitkomst is <i>ja</i> als die ja is, wat de onbekende ook zou zijn. Ze is <i>nee</i> als die
+      hoe dan ook nee is. Anders is ze <i>onbekend</i>, en dan zie je dat aantal apart.</p>
+    <ul>
+      <li><b>EN</b>: één nee is genoeg voor nee. Een woning zonder bomengetal maar met te weinig kroon is dus gewoon nee.</li>
+      <li><b>OF</b>: één ja is genoeg voor ja.</li>
+      <li><b>2 van 3</b>: ja zodra twee zeker ja zijn, nee zodra er geen twee meer kunnen.</li>
+    </ul>
+    <p>Een loopafstand van meer dan 1275 m is geen ontbrekende waarde. Die woning ligt ver van groen en haalt elke
+      drempel voor de 300 niet.</p>
+
+    <h3>De 50-woningenregel</h3>
+    <p>In een gebied met weinig woningen zegt een percentage weinig: één woning meer of minder geeft al een grote sprong.
+      Gebieden met minder dan 50 woningen staan daarom grijs in de ranglijst en krijgen geen plaats. Je kunt ze wel
+      kiezen.</p>
+
+    <h3>Bronnen</h3>
+    <ul id="bronnen">
+      <li><b>3</b> (bomen in zicht): <span data-bron="3">–</span></li>
+      <li><b>30</b> (kroonbedekking binnen 500 m): <span data-bron="30">–</span></li>
+      <li><b>300</b> (lopen naar groen): <span data-bron="300">–</span></li>
+      <li>Gegevens gemaakt op <span id="gemaakt">–</span>, in <a href="https://github.com/RobertoTjesse/3-30-300-regel">3-30-300-regel</a>.</li>
+      <li>De regel: Konijnendijk, C. C. (2023). Evidence-based guidelines for greener, healthier, more resilient neighbourhoods: Introducing the 3–30–300 rule. <i>Journal of Forestry Research</i>, 34, 821–830.</li>
+      <li>Grafieken gemaakt met <a href="https://visquill.com">VisQuill GDK</a> (niet-commerciële licentie).</li>
+    </ul>
+
+    <h3>Beperkingen</h3>
+    <ul>
+      <li>De drie getallen zijn modelwaarden, geen metingen bij de voordeur. Lees de uitleg bij
+        <a href="https://robertotjesse.github.io/3-30-300-regel/uitleg/">3-30-300-regel</a> voor de keuzes per criterium.</li>
+      <li>Loopafstanden zijn berekend tot 1275 m. Daarboven weten we alleen dat het verder is.</li>
+      <li>De drempels zijn instelbaar om te verkennen. De regel zelf is 3, 30 en 300.</li>
+      <li>Een buurt of wijk met weinig woningen kan door toeval hoog of laag uitkomen.</li>
+    </ul>
+
+    <h3>Zusterpagina's</h3>
+    <ul>
+      <li><a href="https://robertotjesse.github.io/3-30-300-regel/">3-30-300-regel</a>: de analyse en de kaart.</li>
+      <li><a href="https://robertotjesse.github.io/3-30-300-v2/">3-30-300-v2</a>: de kaart met schuifjes voor gewichten.</li>
+      <li><a href="https://robertotjesse.github.io/3-30-300-afweging/">3-30-300-afweging</a>: zelf afwegen, met meerdere methoden.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>3-30-300 als logica · <a href="https://github.com/RobertoTjesse/3-30-300-logica">broncode</a></p>
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
