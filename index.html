@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="logic.js">
 </head>
 <body>
 <a class="skip" href="#inhoud">Naar de inhoud</a>
@@ -20,10 +21,9 @@
   <div class="wrap">
     <p class="eyebrow">Zuid-Holland · 1,8 miljoen woningen</p>
     <h1>3-30-300 als logica</h1>
-    <p class="lead">De 3-30-300-regel bestaat uit drie minimums. Een woning voldoet pas als ze <b>alle drie</b> haalt:
-      minstens <b>3 bomen</b> in zicht, <b>én</b> minstens <b>30%</b> boomkronen binnen 500 m, <b>én</b> hoogstens
-      <b>300 m</b> lopen naar groen. Een gemiddelde zou een goede score een slechte laten verbergen. Deze pagina rekent
-      daarom met logica: per woning ja, nee of onbekend, en dan samen.</p>
+    <p class="lead">Een woning voldoet pas als ze <b>alle drie</b> haalt: minstens <b>3 bomen</b> in zicht, <b>én</b>
+      minstens <b>30%</b> boomkronen binnen 500 m, <b>én</b> hoogstens <b>300 m</b> lopen naar groen. Deze pagina rekent
+      dat per woning uit, met ja, nee of onbekend.</p>
   </div>
 </header>
 
@@ -32,7 +32,7 @@
     <div class="field area">
       <label for="sel-gem">Gebied</label>
       <div class="selects">
-        <select id="sel-gem" aria-label="Gemeente"><option value="">Heel Zuid-Holland</option></select>
+        <select id="sel-gem" aria-label="Gemeente" disabled><option value="">Heel Zuid-Holland</option></select>
         <select id="sel-wijk" aria-label="Wijk" hidden><option value="">Hele gemeente</option></select>
         <select id="sel-buurt" aria-label="Buurt" hidden><option value="">Hele wijk</option></select>
       </div>
@@ -40,47 +40,61 @@
     <div class="field">
       <span class="field-label" id="op-label">Samen</span>
       <div class="seg" role="radiogroup" aria-labelledby="op-label">
-        <button type="button" role="radio" data-op="EN" aria-checked="true">EN</button>
-        <button type="button" role="radio" data-op="2v3" aria-checked="false">2 van 3</button>
-        <button type="button" role="radio" data-op="OF" aria-checked="false">OF</button>
+        <button type="button" role="radio" data-op="EN" aria-checked="true" disabled>EN</button>
+        <button type="button" role="radio" data-op="2v3" aria-checked="false" disabled>2 van 3</button>
+        <button type="button" role="radio" data-op="OF" aria-checked="false" disabled>OF</button>
       </div>
     </div>
     <div class="field actions">
-      <button type="button" class="btn" id="reset" title="Drempels terug naar 3, 30 en 300 en operator EN">Terug naar 3·30·300</button>
-      <button type="button" class="btn" id="share" title="Kopieer een link naar deze weergave">Deel</button>
+      <button type="button" class="btn" id="reset" title="Drempels terug naar 3, 30 en 300 en operator EN" aria-label="Terug naar 3·30·300" disabled>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V2L7 6l5 4V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg><span class="btn-txt">Terug naar 3·30·300</span></button>
+      <button type="button" class="btn" id="share" title="Kopieer een link naar deze weergave" aria-label="Deel deze weergave" disabled>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 16a3 3 0 0 0-2.4 1.2l-6.7-3.4a3 3 0 0 0 0-1.6l6.7-3.4A3 3 0 1 0 15 7l-6.7 3.4a3 3 0 1 0 0 3.2L15 17a3 3 0 1 0 3-1z"/></svg><span class="btn-txt">Deel</span></button>
     </div>
   </div>
+  <div class="progress" id="progress" data-state="indeterminate" role="progressbar" aria-label="Gegevens laden" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
 </div>
 
-<section class="hero" aria-labelledby="lens-h">
-  <div class="wrap hero-head">
-    <h2 id="lens-h">Kijk door de lens</h2>
-    <p class="hint">De lens telt de woningen in de gebouwen eronder. Boven de rand: welk deel elk criterium haalt.
-      Onder de rand: welk deel alleen dát criterium mist. Schuif de kaart onder de lens door (op een telefoon met twee vingers), sleep het middelpunt,
-      of maak de lens groter met de knop op de rand. Het volgt de drempels en de keuze EN / 2 van 3 / OF hieronder.</p>
-  </div>
-  <div class="kaart" id="kaart" aria-label="Kaart van Zuid-Holland met een lens die woningen telt">
-    <div class="kaart-status" id="kaart-status" role="status"><div class="spinner" aria-hidden="true"></div><span>Kaart laden…</span></div>
-  </div>
-  <div class="wrap hero-foot">
-    <p id="lens-zin" class="lens-zin" aria-live="polite"></p>
-    <div class="legend" id="legend" aria-label="Legenda van de kaart"></div>
-  </div>
-</section>
-
-<main id="inhoud" class="wrap">
+<div class="wrap top-out" id="top-out">
   <div id="status" class="status" role="status" aria-live="polite">
     <div class="spinner" aria-hidden="true"></div>
     <span id="status-text">Gegevens laden (3,7 MB)…</span>
   </div>
 
-  <section class="verdict card" aria-labelledby="verdict-h" hidden id="verdict">
+  <section class="verdict card" aria-labelledby="verdict-h" id="verdict" aria-busy="true">
     <h2 id="verdict-h" class="sr-only">Uitkomst</h2>
-    <p class="big"><span id="v-aantal" class="num">–</span> <span id="v-pct" class="pct num"></span></p>
-    <p id="v-zin" class="v-zin"></p>
+    <p class="big"><span id="v-aantal" class="num"><span class="skel skel-num"></span></span> <span id="v-pct" class="pct num"></span></p>
+    <p id="v-zin" class="v-zin"><span class="skel skel-line"></span><span class="skel skel-line short"></span></p>
     <p id="v-op" class="hint"></p>
   </section>
 
+</div>
+
+<section class="hero" aria-labelledby="lens-h">
+  <div class="wrap hero-head">
+    <h2 id="lens-h">Kijk door de lens</h2>
+    <p class="hint">Schuif de kaart onder de lens door; de lens telt de woningen eronder.</p>
+    <details class="howto">
+      <summary>Hoe werkt de lens?</summary>
+      <p>Boven de rand: welk deel van de woningen onder de lens elk criterium haalt. Onder de rand: welk deel alléén
+        dat criterium mist. Schuif de kaart (op een telefoon met twee vingers), sleep het middelpunt van de lens, of
+        maak hem groter of kleiner met de knop op de rand. Met het toetsenbord: Tab naar het middelpunt of de knop, dan de
+        pijltjes. De lens volgt de drempels en de keuze EN / 2 van 3 / OF.</p>
+    </details>
+  </div>
+  <div class="kaart" id="kaart" aria-label="Kaart van Zuid-Holland met een lens die woningen telt">
+    <div class="kaart-status" id="kaart-status" role="status"><div class="spinner" aria-hidden="true"></div><span>Kaart starten…</span></div>
+  </div>
+  <div class="wrap hero-foot">
+    <p id="lens-zin" class="lens-zin" aria-live="polite"></p>
+    <details class="legend-box" id="legend-box">
+      <summary>Legenda</summary>
+      <div class="legend" id="legend"></div>
+    </details>
+  </div>
+</section>
+
+<main id="inhoud" class="wrap">
   <div id="app" hidden>
     <section class="card" aria-labelledby="drempels-h">
       <div class="card-head">
@@ -88,8 +102,13 @@
         <p class="hint">Sleep het bolletje of typ een waarde. De bovenste lijn is het aandeel woningen dat dit ene
           criterium haalt. De onderste lijn is het aandeel dat de hele regel haalt als je alleen deze drempel verandert.</p>
       </div>
+      <div class="tabs" role="tablist" aria-label="Kies een criterium">
+        <button type="button" role="tab" id="tab-bomen" aria-controls="panel-bomen" aria-selected="true" data-crit="bomen"><span class="crit-tag c-b">3</span><span class="tab-txt"> bomen</span></button>
+        <button type="button" role="tab" id="tab-kroon" aria-controls="panel-kroon" aria-selected="false" tabindex="-1" data-crit="kroon"><span class="crit-tag c-k">30</span><span class="tab-txt"> kroon</span></button>
+        <button type="button" role="tab" id="tab-afstand" aria-controls="panel-afstand" aria-selected="false" tabindex="-1" data-crit="afstand"><span class="crit-tag c-a">300</span><span class="tab-txt"> lopen</span></button>
+      </div>
       <div class="panels">
-        <div class="panel" data-crit="bomen">
+        <div class="panel" data-crit="bomen" id="panel-bomen" role="tabpanel" aria-labelledby="tab-bomen">
           <div class="panel-head">
             <h3><span class="crit-tag c-b">3</span> Bomen in zicht</h3>
             <label class="num-in"><span class="sr-only">Drempel bomen, minstens</span>≥ <input type="number" id="in-bomen" min="0" max="20" step="1" inputmode="numeric"> bomen</label>
@@ -97,7 +116,7 @@
           <div class="viz viz-drempel" id="viz-bomen" role="img" aria-label="Verdeling van het aantal zichtbare bomen met sleepbare drempel"></div>
           <p class="panel-foot"><b class="num" id="pct-bomen">–</b> haalt dit criterium<span id="onb-bomen"></span></p>
         </div>
-        <div class="panel" data-crit="kroon">
+        <div class="panel" data-crit="kroon" id="panel-kroon" role="tabpanel" aria-labelledby="tab-kroon">
           <div class="panel-head">
             <h3><span class="crit-tag c-k">30</span> Kroon binnen 500 m</h3>
             <label class="num-in"><span class="sr-only">Drempel kroonbedekking, minstens</span>≥ <input type="number" id="in-kroon" min="0" max="100" step="1" inputmode="numeric"> %</label>
@@ -105,7 +124,7 @@
           <div class="viz viz-drempel" id="viz-kroon" role="img" aria-label="Verdeling van de kroonbedekking met sleepbare drempel"></div>
           <p class="panel-foot"><b class="num" id="pct-kroon">–</b> haalt dit criterium<span id="onb-kroon"></span></p>
         </div>
-        <div class="panel" data-crit="afstand">
+        <div class="panel" data-crit="afstand" id="panel-afstand" role="tabpanel" aria-labelledby="tab-afstand">
           <div class="panel-head">
             <h3><span class="crit-tag c-a">300</span> Lopen naar groen</h3>
             <label class="num-in"><span class="sr-only">Drempel loopafstand, hoogstens</span>≤ <input type="number" id="in-afstand" min="0" max="1275" step="25" inputmode="numeric"> m</label>
@@ -156,7 +175,7 @@
       <div class="viz viz-rang" id="viz-rang" role="img" aria-label="Ranglijst als stippen"></div>
       <p class="hint" id="rang-klein"></p>
       <details class="rang-tabel">
-        <summary>Ranglijst als tabel</summary>
+        <summary><span class="rt-wide">Ranglijst als tabel</span><span class="rt-narrow">Ranglijst</span></summary>
         <ol id="rang-lijst"></ol>
       </details>
     </section>
@@ -165,13 +184,16 @@
   <section class="card uitleg" id="uitleg" aria-labelledby="uitleg-h">
     <h2 id="uitleg-h">Uitleg</h2>
 
-    <h3>Wat deze pagina doet</h3>
+    <details class="u-sec" open>
+      <summary><h3>Wat deze pagina doet</h3></summary>
     <p>Voor elke woning in Zuid-Holland staan drie getallen klaar: hoeveel bomen je vanuit de gevel ziet, hoeveel
       procent van de grond binnen 500 m onder boomkronen ligt, en hoe ver je moet lopen naar openbaar groen. Elke
       drempel maakt van zo'n getal een ja of een nee. Dan telt de pagina hoe vaak elke combinatie voorkomt. Alles
       rekent in je browser, bij elke verandering opnieuw over alle woningen.</p>
+    </details>
 
-    <h3>De lens</h3>
+    <details class="u-sec" open>
+      <summary><h3>De lens</h3></summary>
     <p>De lens bovenaan telt per gebouw. Voor elk gebouw met woningen staat het midden klaar, met de drie getallen
       en het aantal woningen. Een gebouw telt mee als zijn midden binnen de straal van de lens ligt, gemeten in
       meters over het aardoppervlak. Elk gebouw weegt met zijn aantal woningen. Een raster van vakjes van 250 m
@@ -184,13 +206,17 @@
       getallen verderop zijn per woning.</p>
     <p>Op de kaart krijgt elk gebouw een kleur bij de huidige drempels: voldoet, mist alleen één criterium (welk),
       mist er meer, of onbekend. Uitgezoomd kleuren buurten, wijken en gemeenten naar het aandeel woningen dat voldoet.</p>
+    </details>
 
-    <h3>Waarom geen gemiddelde</h3>
+    <details class="u-sec" open>
+      <summary><h3>Waarom geen gemiddelde</h3></summary>
     <p>Konijnendijk stelt de regel als drie minimums. Een woning met 20 bomen voor de deur en een park op 2 km haalt de
       regel niet. Bij een gemiddelde of een gewogen som zou die 20 bomen de 2 km goedmaken. Hier niet: EN is
       streng. Daarom zie je ook wat een woning tegenhoudt. Mist een woning precies één criterium, dan weet je waar je moet zijn.</p>
+    </details>
 
-    <h3>Onbekend is geen nee</h3>
+    <details class="u-sec" open>
+      <summary><h3>Onbekend is geen nee</h3></summary>
     <p>Bij een paar honderd woningen weten we het aantal bomen niet (er is geen gevelring). We tellen die niet stil als
       gehaald en ook niet als gemist. We rekenen met drie waarden: ja, nee en onbekend (de logica van Kleene). De
       vuistregel: de uitkomst is <i>ja</i> als die ja is, wat de onbekende ook zou zijn. Ze is <i>nee</i> als die
@@ -202,13 +228,17 @@
     </ul>
     <p>Een loopafstand van meer dan 1275 m is geen ontbrekende waarde. Die woning ligt ver van groen en haalt elke
       drempel voor de 300 niet.</p>
+    </details>
 
-    <h3>De 50-woningenregel</h3>
+    <details class="u-sec" open>
+      <summary><h3>De 50-woningenregel</h3></summary>
     <p>In een gebied met weinig woningen zegt een percentage weinig: één woning meer of minder geeft al een grote sprong.
       Gebieden met minder dan 50 woningen staan daarom grijs in de ranglijst en krijgen geen plaats. Je kunt ze wel
       kiezen.</p>
+    </details>
 
-    <h3>Bronnen</h3>
+    <details class="u-sec" open>
+      <summary><h3>Bronnen</h3></summary>
     <ul id="bronnen">
       <li><b>3</b> (bomen in zicht): <span data-bron="3">–</span></li>
       <li><b>30</b> (kroonbedekking binnen 500 m): <span data-bron="30">–</span></li>
@@ -221,8 +251,10 @@
         <a href="https://robertotjesse.github.io/3-30-300-afweging/">3-30-300-afweging</a>. De lijst gebouwen voor de lens is
         daaruit gemaakt met de scripts in <a href="https://github.com/RobertoTjesse/3-30-300-logica/tree/main/tools"><code>tools/</code></a>.</li>
     </ul>
+    </details>
 
-    <h3>Beperkingen</h3>
+    <details class="u-sec" open>
+      <summary><h3>Beperkingen</h3></summary>
     <ul>
       <li>De drie getallen zijn modelwaarden, geen metingen bij de voordeur. Lees de uitleg bij
         <a href="https://robertotjesse.github.io/3-30-300-regel/uitleg/">3-30-300-regel</a> voor de keuzes per criterium.</li>
@@ -231,13 +263,16 @@
       <li>De drempels zijn instelbaar om te verkennen. De regel zelf is 3, 30 en 300.</li>
       <li>Een buurt of wijk met weinig woningen kan door toeval hoog of laag uitkomen.</li>
     </ul>
+    </details>
 
-    <h3>Zusterpagina's</h3>
+    <details class="u-sec" open>
+      <summary><h3>Zusterpagina's</h3></summary>
     <ul>
       <li><a href="https://robertotjesse.github.io/3-30-300-regel/">3-30-300-regel</a>: de analyse en de kaart.</li>
       <li><a href="https://robertotjesse.github.io/3-30-300-v2/">3-30-300-v2</a>: de kaart met schuifjes voor gewichten.</li>
       <li><a href="https://robertotjesse.github.io/3-30-300-afweging/">3-30-300-afweging</a>: zelf afwegen, met meerdere methoden.</li>
     </ul>
+    </details>
   </section>
 </main>
 
@@ -245,8 +280,6 @@
   <p>3-30-300 als logica · <a href="https://github.com/RobertoTjesse/3-30-300-logica">broncode</a></p>
 </footer>
 
-<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/pmtiles@4.5.0/dist/pmtiles.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

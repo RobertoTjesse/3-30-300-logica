@@ -21,49 +21,119 @@ const AREA_BREAKS = { EN: [0.001, 0.01, 0.05, 0.15, 0.35], "2v3": [0.05, 0.15, 0
 export const areaBreaks = (op) => AREA_BREAKS[op] || AREA_BREAKS.EN;
 export const areaRamp = AREA_RAMP;
 
+// WebGL nodig voor MapLibre: vooraf testen, zodat we een gewone Nederlandse melding kunnen tonen.
+export function hasWebGL() {
+  try {
+    const c = document.createElement("canvas");
+    return !!(c.getContext("webgl2") || c.getContext("webgl"));
+  } catch { return false; }
+}
+
+const COOP_NL = {
+  "CooperativeGesturesHandler.WindowsHelpText": "Gebruik Ctrl + scrollen om in te zoomen",
+  "CooperativeGesturesHandler.MacHelpText": "Gebruik ⌘ + scrollen om in te zoomen",
+  "CooperativeGesturesHandler.MobileHelpText": "Gebruik twee vingers om de kaart te verschuiven",
+  "NavigationControl.ZoomIn": "Inzoomen",
+  "NavigationControl.ZoomOut": "Uitzoomen",
+  "AttributionControl.ToggleAttribution": "Bronnen tonen of verbergen",
+  "ScaleControl.Meters": "m",
+  "ScaleControl.Kilometers": "km",
+};
+
+/**
+ * Maakt de kaart en de lens. De gegevens (gebouwen, raster) mogen later komen: setData(gb, grid).
+ * ctx.onError(text) krijgt een Nederlandse melding als de kaart niet kan starten.
+ */
 export function createKaart(ctx) {
-  const { VQ, L, G, gb, grid, geb, state, container, fmtN, fmtP, onStatus } = ctx;
+  const { VQ, L, G, state, container, fmtN, fmtP } = ctx;
   const { VisQuill, Reactive, Attach, Points, Circles, Boxes, Svg, Animate } = VQ;
+  let gb = ctx.gb || null, grid = ctx.grid || null;
 
   const tab = new Float64Array(L.NCODE);
-  let raf = 0, last = null;
+  let raf = 0, last = null, failed = false;
 
-  // ------------------------------------------------------------------ DOM
+  // ------------------------------------------------------------------ MapLibre
+  if (!hasWebGL()) throw new Error("Deze browser of dit apparaat kan de kaart niet tekenen (WebGL staat uit of ontbreekt).");
   const mapDiv = document.createElement("div");
   mapDiv.className = "kaart-map";
   const sceneDiv = document.createElement("div");
   sceneDiv.className = "kaart-scene";
   container.append(mapDiv, sceneDiv);
 
-  // ------------------------------------------------------------------ MapLibre
   const protocol = new pmtiles.Protocol();
   maplibregl.addProtocol("pmtiles", protocol.tile);
   const tilesUrl = new URL("data/kaart.pmtiles", location.href).href;
   const start = state.kaart || [14.3, 52.0935, 4.3215];   // zoom, lat, lon: Den Haag, Benoordenhout en het Haagse Bos
   const coarse = matchMedia("(pointer: coarse)").matches;
-  const map = new maplibregl.Map({
-    container: mapDiv,
-    style: STYLE_URL,
-    center: [start[2], start[1]], zoom: start[0],
-    minZoom: 7, maxZoom: 18,
-    maxBounds: [[3.2, 51.3], [5.8, 52.7]],
-    attributionControl: { compact: true },
-    cooperativeGestures: coarse,        // op een telefoon: één vinger scrolt de pagina, twee schuiven de kaart
-    dragRotate: false, pitchWithRotate: false, touchPitch: false,
-  });
+  let map;
+  try {
+    map = new maplibregl.Map({
+      container: mapDiv,
+      style: STYLE_URL,
+      center: [start[2], start[1]], zoom: start[0],
+      minZoom: 7, maxZoom: 18,
+      maxBounds: [[3.2, 51.3], [5.8, 52.7]],
+      attributionControl: { compact: true },
+      cooperativeGestures: coarse,        // op een telefoon: één vinger scrolt de pagina, twee schuiven de kaart
+      dragRotate: false, pitchWithRotate: false, touchPitch: false,
+      locale: COOP_NL,
+    });
+  } catch (e) {
+    mapDiv.remove(); sceneDiv.remove();
+    throw new Error("De kaart kan niet starten in deze browser (" + (e && e.message ? e.message.slice(0, 80) : "onbekende fout") + ").");
+  }
   map.touchZoomRotate.disableRotation();
   map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-  map.addControl(new maplibregl.ScaleControl({ unit: "metric", maxWidth: 90 }), "bottom-right");
-  map.on("error", (e) => { if (e && e.error) console.warn("kaart:", e.error.message || e.error); });
+  map.addControl(new maplibregl.ScaleControl({ unit: "metric", maxWidth: 90 }), "bottom-left");
+
+  function fail(text) {
+    if (failed) return;
+    failed = true;
+    clearTimeout(loadTimer);
+    try { map.remove(); } catch { /* al weg */ }
+    mapDiv.remove(); sceneDiv.remove();
+    ctx.onError && ctx.onError(text);
+  }
+  // Fouten: afgebroken verzoeken (status 0, AbortError) zijn normaal bij schuiven en zoomen: niet melden.
+  let tileWarned = false;
+  map.on("error", (e) => {
+    const err = e && e.error;
+    if (!err) return;
+    // afgebroken tegelverzoeken bij schuiven/zoomen negeren; vóór het laden telt elke fout
+    if (loaded && (err.name === "AbortError" || err.status === 0 || /abort/i.test(err.message || ""))) return;
+    if (!loaded && err.name === "AbortError") return;
+    if (!loaded) {
+      const msg = String(err.message || "");
+      fail(/style|openfreemap/i.test(msg) || (e.source === undefined && !e.sourceId)
+        ? "De ondergrond van de kaart (OpenFreeMap) laadt niet. Controleer de verbinding en laad de pagina opnieuw."
+        : "De kaart laadt niet. Controleer de verbinding en laad de pagina opnieuw.");
+      return;
+    }
+    if (e.sourceId === "kaart" && !tileWarned) {
+      tileWarned = true;
+      ctx.onNotice && ctx.onNotice("De gebouwen en grenzen op de kaart laden niet (kaart.pmtiles). De lens telt wel.");
+    }
+  });
+  const loadTimer = setTimeout(() => { if (!loaded) fail("De kaart reageert niet. Controleer de verbinding en laad de pagina opnieuw."); }, 25000);
+
+  // melding "gebruik twee vingers": uit de kaart halen en boven de lens leggen (MapLibre houdt het element
+  // zelf bij en zet alleen een klasse); onderaan blijft een strook vrij voor het label "Made with VisQuill"
+  const coopScr = mapDiv.querySelector(".maplibregl-cooperative-gesture-screen");
+  if (coopScr) { coopScr.classList.add("kaart-coop"); container.append(coopScr); }
 
   let loaded = false;
   map.on("load", () => {
+    clearTimeout(loadTimer);
+    if (failed) return;
     map.addSource("kaart", {
       type: "vector", url: `pmtiles://${tilesUrl}`,
       promoteId: { gemeenten: "id", wijken: "id", buurten: "id" },
       attribution: "3-30-300: AHN5, BKB 2024, BAG, CBS, OSM, bomen: NEO",
     });
-    const firstSymbol = (map.getStyle().layers.find((l) => l.type === "symbol") || {}).id;
+    const layers = map.getStyle().layers;
+    const firstSymbol = (layers.find((l) => l.type === "symbol") || {}).id;
+    // ondergrond: geen winkels/huisnummers vanaf z14, die vallen anders door de lens heen
+    for (const l of layers) if (l.type === "symbol" && /poi|housenumber/i.test(l.id)) map.setLayerZoomRange(l.id, l.minzoom || 0, 14);
     const add = (layer) => map.addLayer(layer, firstSymbol);
     for (const [key, min, max] of [["gemeenten", 0, 9], ["wijken", 9, 11], ["buurten", 11, BUILDING_ZOOM + 0.5]]) {
       add({ id: `${key}-fill`, type: "fill", source: "kaart", "source-layer": key, minzoom: min, maxzoom: max,
@@ -82,12 +152,16 @@ export function createKaart(ctx) {
         paint: { "line-color": "#0f172a", "line-width": 2.5, "line-dasharray": [2, 1.2] } });
     }
     loaded = true;
-    // bronvermelding (OpenFreeMap, OpenMapTiles, OpenStreetMap): op een breed scherm open; op een smal scherm
-    // dicht achter het i-knopje, want open zou ze over het label "Made with VisQuill" vallen
-    if (container.clientWidth < 640) container.querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+    compactAttribution();
     paintBuildings(); paintAreas(); paintSelection();
-    onStatus && onStatus("ok");
+    ctx.onStatus && ctx.onStatus("ok");
+    schedule();
   });
+  // bronvermelding: op een smalle of lage kaart dicht achter het i-knopje (anders valt ze over het VisQuill-label)
+  function compactAttribution() {
+    const a = container.querySelector(".maplibregl-ctrl-attrib");
+    if (a && (container.clientWidth < 640 || container.clientHeight < 500)) a.classList.remove("maplibregl-compact-show");
+  }
   map.on("move", schedule);
   map.on("moveend", () => {
     const c = map.getCenter();
@@ -132,8 +206,9 @@ export function createKaart(ctx) {
     areaTimer = setTimeout(() => {
       const t = state.thr, key = `${t.bomen}/${t.kroon}/${t.afstand}/${state.op}`;
       if (key === areaKey) return;
-      areaKey = key;
       const sh = ctx.areaShares();
+      if (!sh) return;                    // de telling per woning is er nog niet
+      areaKey = key;
       for (const lv of ["gemeenten", "wijken", "buurten"]) {
         const arr = sh[lv];
         for (let i = 0; i < arr.length; i++) map.setFeatureState({ source: "kaart", sourceLayer: lv, id: i }, { s: arr[i] });
@@ -153,6 +228,8 @@ export function createKaart(ctx) {
     }
   }
   function fitArea(a) {
+    const geb = ctx.geb && ctx.geb();
+    if (!geb) return;
     const box = a.niveau === "gemeente" ? geb.bbox.gemeenten[a.index] : a.niveau === "wijk" ? geb.bbox.wijken[a.index] : a.niveau === "buurt" ? geb.bbox.buurten[a.index] : null;
     paintSelection();
     if (!box || !(box[2] > box[0])) return;
@@ -166,10 +243,19 @@ export function createKaart(ctx) {
   svgRoot.style.pointerEvents = "none";
   svgRoot.setAttribute("aria-hidden", "true");
   const canvas = rvg.canvas;
-  const { W: W0, H: H0 } = size();
   function size() { return { W: Boxes.width(rvg.frame).value, H: Boxes.height(rvg.frame).value }; }
-  const maxRadius = () => { const { W, H } = size(); return Math.max(50, Math.min(W, H) / 2 - 70); };
-  const defaultRadius = () => { const { W, H } = size(); return Math.max(55, Math.min(190, Math.min(W, H) / 2 - 80)); };
+  const phone = () => size().W < 600;
+  const barFactor = () => (phone() ? 0.3 : 0.4);
+  // grootste straal: boven en onder passen de staafjes (r + 18 + staaf + label), opzij de rand
+  const maxRadius = () => {
+    const { W, H } = size();
+    return Math.max(45, Math.min(W / 2 - 14, (H / 2 - 36) / (1 + barFactor()), 300));
+  };
+  const defaultRadius = () => {
+    const { W, H } = size();
+    return Math.min(maxRadius(), Math.max(55, Math.min(Math.min(W, H) / 2 - (W < 600 ? 40 : 80), 280)));
+  };
+  const BADGE = { w: 132, h: 26 };          // "Made with VisQuill" linksonder: de lens blijft ervan af
 
   // sluier buiten de lens (spotlight)
   const veil = canvas.layer();
@@ -181,9 +267,8 @@ export function createKaart(ctx) {
   const glass = canvas.visuals.box("glass", [0, 0], [1, 1]);
   Svg.get(glass).style.pointerEvents = "none";
 
-  let placed = W0 > 0;
   const lens = canvas.layer();
-  const radius = lens.values.real(Math.min(defaultRadius(), maxRadius()));
+  const radius = lens.values.real(defaultRadius());
   const rim = lens.visuals.circle("lens-rim");
   Attach.circleRadiusToValue(rim, radius);
   const ring = lens.visuals.circle("lens-ring");
@@ -234,18 +319,23 @@ export function createKaart(ctx) {
   const l1 = info.text.label("", "lens-big", { anchor: "middle" });
   const l2 = info.text.label("", "lens-small", { anchor: "middle" });
 
-  // handvatten: middelpunt (verplaatsen) en knop op de rand (straal)
-  const { W: fw, H: fh } = { W: W0 || 800, H: H0 || 500 };
-  const move = canvas.handles.disk("lens-move", [fw / 2, fh / 2]);
+  // handvatten: middelpunt (verplaatsen) en knop op de rand (straal). Het handvat zelf is een onzichtbare
+  // cirkel van r 22 (goed te raken met een vinger); het zichtbare bolletje is een gewone cirkel eronder.
+  const { W: W0, H: H0 } = size();
+  const moveDot = lens.visuals.circleAt("lens-move-dot", [0, 0], 9);
+  const knobDot = lens.visuals.circleAt("lens-knob-dot", [radius.value, 0], 9);
+  const move = canvas.handles.disk("lens-move hit", [(W0 || 800) / 2, (H0 || 500) / 2]);
   Attach.pointToPoint(lens.anchor, move, { orientation: "absolute" });
-  const knob = lens.handles.disk("lens-knob", [radius.value, 0]);
-  const rLabel = lens.text.label("", "lens-radius", { anchor: "start" });
-  for (const [h, lab] of [[move, "Lens verplaatsen (pijltjestoetsen)"], [knob, "Straal van de lens (pijltjestoetsen of + en −)"]]) {
+  const knob = lens.handles.disk("lens-knob hit", [radius.value, 0]);
+  const rLabel = lens.text.label("", "lens-radius", { anchor: "end" });
+  for (const [h, dot, lab] of [[move, moveDot, "Lens verplaatsen (pijltjestoetsen)"], [knob, knobDot, "Straal van de lens (pijltjestoetsen of + en −)"]]) {
     const el = Svg.get(h);
     el.setAttribute("tabindex", "0");
     el.setAttribute("role", "slider");
     el.setAttribute("aria-label", lab);
     el.style.pointerEvents = "all";
+    el.addEventListener("focus", () => dot.applyStyleDirective("focus"));
+    el.addEventListener("blur", () => dot.applyStyleDirective("@class-remove focus"));
   }
 
   let dragging = 0;
@@ -257,34 +347,117 @@ export function createKaart(ctx) {
       container.classList.toggle("dragging", dragging > 0);
     }, false);
   }
-  // de rand blijft binnen het kaartbeeld
+
+  // plaats als deel van de kaartmaat, zodat de lens bij draaien of een ander venster op dezelfde plek blijft
+  let frac = { x: 0.5, y: 0.5 }, userRadius = false;
+  function rememberFrac() {
+    const { W, H } = size();
+    if (W > 0 && H > 0) frac = { x: move.x / W, y: move.y / H };
+  }
+  // Wat de lens niet mag bedekken: de knoppen van de kaart (zoom, schaal, bronnen) en het VisQuill-label.
+  function obstacles() {
+    const { H } = size();
+    const k = container.getBoundingClientRect();
+    const out = [];
+    for (const el of mapDiv.querySelectorAll(".maplibregl-ctrl")) {
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height) out.push([r.left - k.left - 4, r.top - k.top - 4, r.right - k.left + 4, r.bottom - k.top + 4]);
+    }
+    out.push([0, H - BADGE.h - 2, BADGE.w + 4, H]);
+    return out;
+  }
+  const barFor = (r) => Math.max(16, Math.min(60, r * barFactor()));
+  // past een lens met middelpunt (x, y) en straal r helemaal, met staafjes en labels, vrij van de knoppen?
+  function fits(x, y, r, obs = obstacles()) {
+    const { W, H } = size();
+    const outer = r + 18 + barFor(r) + 14;
+    const pts = [[x + r + 12, y], [x - r - 12, y]];
+    for (const mid of [-Math.PI / 2, Math.PI / 2]) {
+      for (let i = 0; i <= 8; i++) {
+        const a = mid - SPAN / 2 + (SPAN * i) / 8;
+        pts.push([x + Math.cos(a) * outer, y + Math.sin(a) * outer]);
+      }
+    }
+    for (const [px, py] of pts) {
+      if (px < 1 || py < 1 || px > W - 1 || py > H - 1) return false;
+      for (const [x0, y0, x1, y1] of obs) if (px >= x0 && px <= x1 && py >= y0 && py <= y1) return false;
+    }
+    return true;
+  }
+  // de lens (met staafjes) blijft binnen het kaartbeeld en van de knoppen en het VisQuill-label af
+  let lastOk = null;
   function clampMove() {
     const { W, H } = size();
     if (!(W > 0 && H > 0)) return;
-    const mx = Math.min(W / 2, radius.value + 10), my = Math.min(H / 2, radius.value + 10);
-    const x = Math.min(W - mx, Math.max(mx, move.x)), y = Math.min(H - my, Math.max(my, move.y));
-    if (x !== move.x || y !== move.y) Points.copy([x, y], move);
+    const r = radius.value, outer = r + 18 + maxBar.value;
+    const mx = Math.min(W / 2, r + 12), my = Math.min(H / 2, Math.min(outer + 14, H / 2));
+    let x = Math.min(W - mx, Math.max(mx, move.x)), y = Math.min(H - my, Math.max(my, move.y));
+    const obs = obstacles();
+    if (!fits(x, y, r, obs)) {
+      if (lastOk && fits(lastOk[0], lastOk[1], r, obs)) { [x, y] = lastOk; }
+      else {
+        // zoek dichtbij een plek die wel past (spiraal van 8 px-stappen)
+        search: for (let d = 8; d <= Math.max(W, H); d += 8) {
+          for (let k = 0; k < 16; k++) {
+            const a = (k / 16) * Math.PI * 2, cx = x + Math.cos(a) * d, cy = y + Math.sin(a) * d;
+            if (fits(cx, cy, r, obs)) { x = cx; y = cy; break search; }
+          }
+        }
+      }
+    }
+    if (fits(x, y, r, obs)) lastOk = [x, y];
+    if (Math.abs(x - move.x) > 0.01 || Math.abs(y - move.y) > 0.01) Points.copy([x, y], move);
   }
-  Reactive.do([move], () => { clampMove(); schedule(); });
+  Reactive.do([move], () => {
+    clampMove();
+    if (move.active.value) rememberFrac();
+    schedule();
+  });
   Reactive.do([knob], () => {
     if (!knob.active.value) return;
     const r = Math.min(maxRadius(), Math.max(40, Math.hypot(knob.x, knob.y)));
+    userRadius = true;
     radius.value = r;
     Points.copy([r, 0], knob);
   });
+  let lastFont = 0;
   Reactive.do([radius], () => {
     const r = radius.value;
     if (!knob.active.value) Points.copy([r, 0], knob);
-    Points.copy([r + 16, 0], rLabel);
-    barWidth.value = Math.max(10, Math.min(30, ((r + 9) * SPAN) / crits.length * 0.42));
-    maxBar.value = Math.max(22, Math.min(60, r * 0.4));
-    const py = Math.min(r * 0.46, r - 46);
-    Boxes.box([-80, py - 21], 160, 42, pill);
-    Points.copy([0, py - 7], l1);
-    Points.copy([0, py + 10], l2);
+    Circles.circleAt([r, 0], 9, knobDot);
+    Points.copy([r - 16, 0], rLabel);                                // binnen de rand: valt nooit buiten beeld
+    barWidth.value = Math.max(9, Math.min(30, ((r + 9) * SPAN) / crits.length * 0.42));
+    maxBar.value = Math.max(16, Math.min(60, r * barFactor()));
+    // klein: geen boogtitels, korte bijschriften, kleinere letters
+    const small = r < 110;
+    top.ttl.visible.value = !small; bottom.ttl.visible.value = !small;
+    const capPx = Math.round(Math.max(11, Math.min(17, r * 0.06))), valPx = Math.round(Math.max(12, Math.min(19, r * 0.07)));
+    if (capPx * 100 + valPx !== lastFont) {
+      lastFont = capPx * 100 + valPx;
+      for (const b of [...top.bars, ...bottom.bars]) {
+        b.cap.applyStyleDirective(`@style font-size:${capPx}px`);
+        b.val.applyStyleDirective(`@style font-size:${valPx}px`);
+      }
+    }
+    placePill();
     clampMove();
     schedule();
   });
+  function placePill(w = 160) {
+    const r = radius.value;
+    if (r < 100) {                       // kleine lens: alleen de hoofdregel, anders raakt het vak de band
+      const py = r * 0.3 + 6;
+      l2.visible.value = false;
+      Boxes.box([-w / 2, py - 13], w, 26, pill);
+      Points.copy([0, py], l1);
+      return;
+    }
+    l2.visible.value = true;
+    const py = r * 0.3 + 12;
+    Boxes.box([-w / 2, py - 21], w, 42, pill);
+    Points.copy([0, py - 7], l1);
+    Points.copy([0, py + 10], l2);
+  }
   Reactive.do([move, radius, rvg.frame], () => {
     const { W, H } = size();
     Boxes.box([0, 0], W, H, veilBox);
@@ -292,16 +465,33 @@ export function createKaart(ctx) {
     Boxes.box([0, 0], W, H, glass);
     Circles.circleAt(move, radius.value, veilHole);
   });
+  // nieuwe kaartmaat (draaien, venster): na 150 ms de lens terug op dezelfde plek, standaardstraal als de
+  // gebruiker die niet zelf koos, anders hoogstens de grootste die past
+  let frameTimer = 0;
   Reactive.do([rvg.frame], () => {
+    clearTimeout(frameTimer);
+    frameTimer = setTimeout(applyFrame, 150);
+  });
+  function applyFrame() {
     const { W, H } = size();
     if (!(W > 0 && H > 0)) return;
-    if (radius.value > maxRadius()) radius.value = maxRadius();
+    // straal: de standaard (of die van de gebruiker), kleiner tot de lens op haar plek past naast de knoppen
+    let r = userRadius ? Math.min(radius.value, maxRadius()) : defaultRadius();
+    const obs = obstacles();
+    let x = frac.x * W, y = frac.y * H;
+    const at = (rr) => [Math.min(W - Math.min(W / 2, rr + 12), Math.max(Math.min(W / 2, rr + 12), x)),
+      Math.min(H - Math.min(H / 2, rr + 18 + barFor(rr) + 14), Math.max(Math.min(H / 2, rr + 18 + barFor(rr) + 14), y))];
+    while (r > 45 && !fits(...at(r), r, obs)) r -= 3;
+    lastOk = null;
+    radius.value = r;
+    Points.copy(at(r), move);
     clampMove();
-    if (!placed) { centreLens(); placed = true; }
-  });
+    compactAttribution();
+  }
   function centreLens() {
     const { W, H } = size();
-    if (W > 0) Points.copy([W / 2, H / 2 + (H > 520 ? 10 : 0)], move);
+    frac = { x: 0.5, y: 0.5 };
+    if (W > 0) { Points.copy([W / 2, H / 2], move); clampMove(); }
   }
 
   // toetsenbord
@@ -311,34 +501,44 @@ export function createKaart(ctx) {
     if (!dx && !dy) return;
     e.preventDefault();
     Points.copy([move.x + dx, move.y + dy], move);
+    rememberFrac();
   });
   Svg.get(knob).addEventListener("keydown", (e) => {
     const d = { ArrowRight: 8, ArrowUp: 8, "+": 8, "=": 8, ArrowLeft: -8, ArrowDown: -8, "-": -8 }[e.key];
     if (!d) return;
     e.preventDefault();
+    userRadius = true;
     radius.value = Math.min(maxRadius(), Math.max(40, radius.value + d));
   });
 
   // ------------------------------------------------------------------ tellen onder de lens
-  function schedule() { if (!raf) raf = requestAnimationFrame(recount); }
+  function schedule() { if (!raf && !failed) raf = requestAnimationFrame(recount); }
   function recount() {
     raf = 0;
+    if (failed) return;
     const x = move.x, y = move.y, r = radius.value;
     if (!(r > 0) || !Number.isFinite(x)) return;
     const c = map.unproject([x, y]), e = map.unproject([x + r, y]);
     const meters = G.haversine(c.lng, c.lat, e.lng, e.lat);
+    rLabel.value = meters >= 1000 ? `${(meters / 1000).toLocaleString("nl-NL", { maximumFractionDigits: 1 })} km` : `${Math.round(meters / 10) * 10} m`;
+    Svg.get(knob).setAttribute("aria-valuetext", rLabel.value);
+    const t = state.thr;
+    const small = r < 110;
+    const caps = small ? [`≥${t.bomen}`, `≥${t.kroon}%`, `≤${t.afstand}m`] : [`≥ ${t.bomen} bomen`, `≥ ${t.kroon}% kroon`, `≤ ${t.afstand} m`];
+    crits.forEach((cname, i) => { top.bars[i].cap.value = caps[i]; bottom.bars[i].cap.value = caps[i]; });
+    if (!gb) {
+      l1.value = "gegevens laden…"; l2.value = "de lens telt zo";
+      placePill(info.text.measure(l1.value, "lens-big").width + 30);
+      return;
+    }
     const res = G.countCircle(gb, grid, c.lng, c.lat, meters, state.thr, tab);
     const tot = res.woningen;
     const ev = L.evaluate(tab, state.op);
     const m = L.marginals(tab);
     const st = L.oneStep(tab);
-    const t = state.thr;
-    const caps = [`≥ ${t.bomen} bomen`, `≥ ${t.kroon}% kroon`, `≤ ${t.afstand} m`];
     const anim = (real, v) => { Animate.real.follow(real, v); };
     const pct = (x) => (tot ? fmtP(x / tot, x / tot < 0.1 && x > 0 ? 1 : 0) : "–");
     crits.forEach((cname, i) => {
-      top.bars[i].cap.value = caps[i];
-      bottom.bars[i].cap.value = caps[i];
       anim(top.bars[i].height, tot ? (m[i].waar / tot) * maxBar.value : 0);
       anim(bottom.bars[i].height, tot ? (st.per[i] / tot) * maxBar.value : 0);
       top.bars[i].val.value = pct(m[i].waar);
@@ -350,20 +550,19 @@ export function createKaart(ctx) {
       l1.value = `${fmtP(ev.waar / tot)} ${opName}`;
       l2.value = `${fmtN(ev.waar)} van ${fmtN(tot)} woningen` + (ev.onbekend ? ` · ${fmtN(ev.onbekend)} onbekend` : "");
     }
-    rLabel.value = meters >= 1000 ? `${(meters / 1000).toLocaleString("nl-NL", { maximumFractionDigits: 1 })} km` : `${Math.round(meters / 10) * 10} m`;
     // vak om de tekst passend maken
-    const w = Math.max(info.text.measure(l1.value, "lens-big").width, info.text.measure(l2.value, "lens-small").width) + 22;
-    const py = Math.min(r * 0.46, r - 46);
-    Boxes.box([-w / 2, py - 21], w, 42, pill);
+    const w = Math.max(info.text.measure(l1.value, "lens-big").width, r < 100 ? 0 : info.text.measure(l2.value, "lens-small").width) + 22;
+    placePill(w);
     last = { tot, ev, m, st, meters, gebouwen: res.gebouwen, lon: c.lng, lat: c.lat };
-    Svg.get(knob).setAttribute("aria-valuetext", rLabel.value);
     ctx.onLens && ctx.onLens(last);
   }
 
   return {
     map,
     update() { paintBuildings(); paintAreas(); schedule(); },
+    setData(g, gr) { gb = g; grid = gr; schedule(); },
     fitArea,
+    jumpTo(k) { map.jumpTo({ zoom: k[0], center: [k[2], k[1]] }); },
     paintSelection,
     get last() { return last; },
     radius, move,

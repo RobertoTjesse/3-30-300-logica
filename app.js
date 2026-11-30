@@ -4,6 +4,13 @@ import * as G from "./gebouwen.js";
 import { createKaart, KLEUR, areaBreaks, areaRamp } from "./kaart.js";
 
 const VQ_URL = "https://cdn.jsdelivr.net/npm/@visquill/visquill-gdk@1.1.0/visquill.es.js";
+// MapLibre en PMTiles (vaste versies, zoals 3-30-300-afweging) laden we hier, zodat ze de pagina niet ophouden
+const MAP_SCRIPTS = ["https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js", "https://cdn.jsdelivr.net/npm/pmtiles@4.5.0/dist/pmtiles.js"];
+const loadScript = (src) => new Promise((ok, no) => {
+  const el = document.createElement("script");
+  el.src = src; el.async = true; el.onload = ok; el.onerror = () => no(new Error("de kaartbibliotheek laadt niet. Controleer de verbinding"));
+  document.head.append(el);
+});
 let VQ; // de VisQuill-module, na laden
 
 const $ = (id) => document.getElementById(id);
@@ -128,8 +135,9 @@ function initControls() {
   for (const c of L.CRIT) {
     const inp = $("in-" + c);
     const apply = () => { const v = Number(inp.value); if (inp.value !== "" && Number.isFinite(v)) setThr(c, v); };
-    inp.addEventListener("input", apply);
-    inp.addEventListener("change", () => { apply(); inp.value = state.thr[c]; });
+    let t = 0;
+    inp.addEventListener("input", () => { clearTimeout(t); t = setTimeout(apply, 300); });   // niet bij elke toets
+    inp.addEventListener("change", () => { clearTimeout(t); apply(); inp.value = state.thr[c]; });
   }
   $("reset").addEventListener("click", () => { state.thr = { ...L.DEFAULTS }; state.op = "EN"; schedule(); });
   $("share").addEventListener("click", async () => {
@@ -151,16 +159,48 @@ function initControls() {
   });
   $("rang-terug").addEventListener("click", () => setArea({ niveau: "provincie", index: -1 }));
   window.addEventListener("hashchange", () => {
-    const s = L.parseHash(location.hash);
+    const s = readHash();
     state.thr = s.thr; state.op = s.op;
-    if (validArea(s.area)) setArea(s.area);
+    setArea(s.area);                       // ongeldig gebied: heel Zuid-Holland (readHash), nooit half
+    if (s.kaart && kaart) kaart.jumpTo(s.kaart);
     schedule();
+    writeHash();
   });
+  // drempels: tabbladen onder 900 px
+  const tabs = [...document.querySelectorAll(".tabs [role=tab]")];
+  const showTab = (crit, focus) => {
+    for (const t of tabs) { const on = t.dataset.crit === crit; t.setAttribute("aria-selected", on); t.tabIndex = on ? 0 : -1; if (on && focus) t.focus(); }
+    for (const c of L.CRIT) $("panel-" + c).classList.toggle("active", c === crit);
+    for (const v of views) if (v.crit === crit) v.render({});   // was verborgen: maat opnieuw
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener("click", () => showTab(t.dataset.crit));
+    t.addEventListener("keydown", (e) => {
+      const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (!d) return;
+      e.preventDefault(); showTab(tabs[(i + d + tabs.length) % tabs.length].dataset.crit, true);
+    });
+  });
+  showTab("bomen");
 }
 
 function flash(btn, text) {
-  const old = btn.textContent; btn.textContent = text;
-  setTimeout(() => { btn.textContent = old; }, 1600);
+  const span = btn.querySelector(".btn-txt") || btn;
+  const old = span.textContent, oldTitle = btn.title;
+  span.textContent = text; btn.title = text;
+  setTimeout(() => { span.textContent = old; btn.title = oldTitle; }, 1600);
+}
+
+// URL-status lezen en controleren: een ongeldig gebied wordt heel Zuid-Holland, een kaartbeeld buiten
+// Zuid-Holland wordt genegeerd.
+function readHash() {
+  const s = L.parseHash(location.hash);
+  if (!validArea(s.area)) s.area = { niveau: "provincie", index: -1 };
+  if (s.kaart) {
+    const [z, lat, lon] = s.kaart;
+    if (!(z >= 7 && z <= 18 && lat >= 51.3 && lat <= 52.7 && lon >= 3.2 && lon <= 5.8)) delete s.kaart;
+  }
+  return s;
 }
 
 function fillSelects() {
@@ -213,13 +253,16 @@ function renderVerdict() {
     return;
   }
   let zin = `van de ${fmtN(e.totaal)} ${e.totaal === 1 ? "woning" : "woningen"} in ${areaName()} ${e.waar === 1 ? "voldoet" : "voldoen"} ${opWords()}`;
-  zin += isDefault ? "." : `, met eigen drempels (${thrWords()}).`;
-  if (e.onbekend > 0) zin += ` Bij ${fmtN(e.onbekend)} woningen is het onbekend: een gegeven ontbreekt en dat maakt hier verschil.`;
-  else if (L.marginals(table).some((m) => m.onbekend > 0)) zin += " Geen enkele woning is onbekend: waar een gegeven ontbreekt, beslist een ander criterium al.";
+  zin += ".";
+  if (e.onbekend > 0) zin += ` Bij ${fmtN(e.onbekend)} woningen is het onbekend: er ontbreekt een gegeven dat verschil maakt.`;
+  else if (L.marginals(table).some((m) => m.onbekend > 0)) zin += " Geen woning blijft onbekend: een ander criterium beslist al.";
   else zin += " Bij alle woningen hier zijn de drie gegevens bekend.";
   $("v-zin").textContent = zin.charAt(0).toUpperCase() + zin.slice(1);
-  $("v-op").textContent = state.op === "EN" ? "Dit is de regel zelf: EN, drie minimums tegelijk."
-    : `Let op: ${L.OPS[state.op].label} is níet de regel. De regel (EN) geeft hier ${fmtN(L.evaluate(table, "EN").waar)} woningen.`;
+  // eigen drempels en een andere operator staan in de tweede regel, zodat de eerste even lang blijft
+  const eigen = isDefault ? "" : `Eigen drempels: ${thrWords()}. `;
+  $("v-op").textContent = state.op === "EN"
+    ? eigen + (isDefault ? "Dit is de regel zelf: EN, drie minimums tegelijk." : "De regel zelf is 3, 30 en 300.")
+    : eigen + `${L.OPS[state.op].label} is níet de regel; de regel (EN) geeft hier ${fmtN(L.evaluate(table, "EN").waar)}.`;
   document.title = `${fmtP(share(e.waar, e.totaal))} in ${areaName()} · 3-30-300 als logica`;
   $("op-zin").innerHTML = state.op === "EN"
     ? "Alleen <b>EN</b> is de regel zelf. <b>2 van 3</b> en <b>OF</b> staan er om te zien hoeveel het uitmaakt."
@@ -269,7 +312,7 @@ class DrempelPanel {
     this.base = null;
     this.hl = this.g.canvas.layer();
     this.hl.zIndex.value = 10;
-    this.h = this.hl.handles.disk("handle " + this.c, [0, 0]);
+    this.h = this.hl.handles.disk("handle hit " + this.c, [0, 0]);   // onzichtbaar en groot (r 22) om te pakken; het zichtbare bolletje tekent render()
     Svg(this.h).setAttribute("aria-hidden", "true");
     VQ.Reactive.do([this.h], () => this.onDrag());
     VQ.Reactive.do([this.g.frame], () => this.render({}));
@@ -321,8 +364,13 @@ class DrempelPanel {
     V.segment("axis", [s.left, s.bottom], [s.W - s.right, s.bottom]);
     Tx.labelAt(fmtP(enMax, enMax < 0.1 ? 1 : 0), [s.left - 6, s.enTop], "tick", { anchor: "end" });
     Tx.labelAt("0%", [s.left - 6, s.bottom], "tick", { anchor: "end" });
-    Tx.labelAt("hele regel (EN)", [s.left + 4, s.enTop - 9], "lab-en", { anchor: "start" });
-    const ticks = { bomen: [0, 5, 10, 15, 20], kroon: [0, 25, 50, 75, 100], afstand: [0, 300, 600, 900, 1275] }[this.crit];
+    // het label van de onderste lijn aan de kant waar de drempellijn níet staat
+    const guideLeft = s.x(state.thr[this.crit]) < (s.left + s.W) / 2;
+    Tx.labelAt("hele regel (EN)", guideLeft ? [s.W - s.right - 2, s.enTop - 9] : [s.left + 4, s.enTop - 9], "lab-en", { anchor: guideLeft ? "end" : "start" });
+    const narrow = s.W < 300;
+    const ticks = (narrow
+      ? { bomen: [0, 10, 20], kroon: [0, 50, 100], afstand: [0, 600, 1275] }
+      : { bomen: [0, 5, 10, 15, 20], kroon: [0, 25, 50, 75, 100], afstand: [0, 300, 600, 900, 1275] })[this.crit];
     const unit = { bomen: "", kroon: "%", afstand: " m" }[this.crit];
     ticks.forEach((t, i) => {
       V.segment("axis", [s.x(t), s.bottom], [s.x(t), s.bottom + 4]);
@@ -353,6 +401,7 @@ class DrempelPanel {
     Tx.labelAt(fmtP(fC), [lx, ly], "lab-strong", { anchor: right ? "end" : "start" });
     Tx.labelAt(fmtP(fE), [s.x(t) + (right ? -8 : 8), clamp(yE(fE) - 10, s.enTop + 6, s.bottom - 6)], "lab-en", { anchor: right ? "end" : "start" });
 
+    V.circleAt("handle-dot " + this.c, [s.x(t), yC(fC)], 8);
     Points.copy([s.x(t), yC(fC)], this.h);
 
     // tekst onder het paneel
@@ -396,12 +445,13 @@ class Venn {
     VQ.Reactive.do([this.g.frame], () => this.render({}));
   }
   geometry(W, H) {
-    const top = 26, bottom = H - ATTR_H - 4;
-    const avail = Math.min(W - 16, bottom - top);
-    const r = avail * 0.33;
+    // ruimte: boven de namen (26 px), onder het VisQuill-label (ATTR_H) en wat lucht
+    const top = 30, bottom = H - ATTR_H - 10;
+    // drie cirkels: breedte s + 2r = 3,08 r, hoogte 1,5 rho + 2r = 2,94 r
+    const r = Math.max(20, Math.min((W - 24) / 3.1, (bottom - top) / 2.96));
     const s = r * 1.08;                  // afstand tussen middelpunten
     const rho = s / Math.sqrt(3);
-    const cx = W / 2, cy = top + (bottom - top) / 2 + rho * 0.18;
+    const cx = W / 2, cy = (top + bottom) / 2 - rho / 4;
     const ang = [-150, -30, 90].map((d) => (d * Math.PI) / 180);
     const centers = ang.map((a) => [cx + rho * Math.cos(a), cy + rho * Math.sin(a)]);
     return { r, centers, cx, cy, top, bottom };
@@ -475,13 +525,19 @@ class Venn {
       else lb.text.labelAt(txt, [x + gm.r + 6, y + gm.r * 0.75], "venn-name a", { anchor: "start" });
     });
     // buiten: geen van drie
-    lb.text.labelAt(`Geen van drie: ${fmtN(cnt[0])} (${fmtP(share(cnt[0], tot))})`, [12, 16], "lab-muted", { anchor: "start" });
+    // linksonder in het kader, op twee regels zodat het naast de onderste cirkel past
+    // smal: onder het diagram (in de tekst), anders kruist het de onderste cirkel
+    const geenTxt = `${fmtN(cnt[0])} (${fmtP(share(cnt[0], tot))})`;
+    if (W >= 420) {
+      lb.text.labelAt("Geen van drie:", [12, gm.bottom - 26], "lab-muted", { anchor: "start" });
+      lb.text.labelAt(geenTxt, [12, gm.bottom - 11], "lab-strong", { anchor: "start" });
+    }
     // onbekend-noot
     const unk = L.evaluate(table, state.op).onbekend;
-    $("venn-onb").textContent = onbekend
+    $("venn-onb").textContent = (W < 420 ? `Geen van drie (buiten de cirkels): ${geenTxt}. ` : "") + (onbekend
       ? `Niet in het diagram: ${fmtN(onbekend)} woningen met een onbekende waarde (meestal geen bomengetal). ` +
         (unk ? `Voor ${L.OPS[state.op].label} blijven er ${fmtN(unk)} onbekend.` : `Voor ${L.OPS[state.op].label} maakt dat niet uit: een ander criterium beslist al.`)
-      : "Alle woningen in dit gebied hebben drie bekende waarden.";
+      : "Alle woningen in dit gebied hebben drie bekende waarden.");
     const inside = cnt[7];
     this.div.setAttribute("aria-label", `Venndiagram. ${fmtN(inside)} woningen halen alle drie, ${fmtN(cnt[0])} geen enkele. Groen gemarkeerd: de gebieden die voldoen aan ${L.OPS[state.op].label}.`);
   }
@@ -510,15 +566,19 @@ class Tegen {
     const tot = now.totaal;
     const nowShare = share(now.waar, tot);
     const narrow = W < 620;
+    // hoogte naar inhoud: titel 30 + 3 rijen van 28 + regel voor "nu" 22
+    const BH = 30 + 3 * 28 + 22;
+    const want = (narrow ? 2 * BH + 8 : BH) + ATTR_H + 4;
+    if (Math.abs(H - want) > 1) { this.div.style.height = want + "px"; }
     const blocks = narrow
-      ? [{ x: 0, y: 0, w: W, h: (H - ATTR_H) / 2 }, { x: 0, y: (H - ATTR_H) / 2, w: W, h: (H - ATTR_H) / 2 }]
-      : [{ x: 0, y: 0, w: W / 2 - 12, h: H - ATTR_H }, { x: W / 2 + 12, y: 0, w: W / 2 - 12, h: H - ATTR_H }];
+      ? [{ x: 0, y: 0, w: W, h: BH }, { x: 0, y: BH + 8, w: W, h: BH }]
+      : [{ x: 0, y: 0, w: W / 2 - 12, h: BH }, { x: W / 2 + 12, y: 0, w: W / 2 - 12, h: BH }];
 
     const drawBlock = (blk, title, values, fmtVal, maxV, marker, cls) => {
       Tx.labelAt(title, [blk.x, blk.y + 12], "lab-strong", { anchor: "start" });
-      const labW = 74, valW = 120;
+      const labW = Math.min(90, blk.w * 0.28), valW = Math.min(150, blk.w * 0.36);
       const x0 = blk.x + labW, x1 = blk.x + blk.w - valW;
-      const rowH = Math.min(30, (blk.h - 34) / 3);
+      const rowH = 28;
       const sc = (v) => x0 + (maxV > 0 ? v / maxV : 0) * Math.max(10, x1 - x0);
       values.forEach((v, i) => {
         const y = blk.y + 30 + i * rowH;
@@ -536,10 +596,10 @@ class Tegen {
       }
     };
     const maxStep = Math.max(...st.per, 1);
-    drawBlock(blocks[0], "Mist precies één", st.per, (v) => `${fmtN(v)} · ${fmtP(share(v, st.nietEN))}`, maxStep * 1.02, null, "bar");
+    drawBlock(blocks[0], "Mist precies één · % van wie niet voldoet", st.per, (v) => `${fmtN(v)} · ${fmtP(share(v, st.nietEN))}`, maxStep * 1.02, null, "bar");
     const cfShares = cf.map((c) => share(c.waar, tot));
     const maxCf = niceCeil(Math.max(...cfShares, nowShare) * 1.02);
-    drawBlock(blocks[1], "Voldoet als dit overal gehaald werd", cfShares, (v) => fmtP(v), maxCf, nowShare, "bar-cf");
+    drawBlock(blocks[1], W > 900 ? "Voldoet als dit overal gehaald werd · % van alle woningen" : W > 400 ? "Als dit overal gehaald werd · % van alle woningen" : "Als dit overal gehaald werd · % van alle", cfShares, (v) => fmtP(v), maxCf, nowShare, "bar-cf");
 
     // zin onder de grafiek
     const i = st.per.indexOf(Math.max(...st.per));
@@ -585,12 +645,18 @@ class Rang {
   render() {
     if (!table) return;
     const { W, H } = frameSize(this.g);
-    if (W < 50 || H < 80) return;
     const { Circles, Separate } = VQ;
     const grp = this.groups();
     const rk = L.ranking(perBuurt, grp.list, state.op);
+    this.grp = grp; this.rk = rk;
+    this.renderText(grp, rk);                  // de lijst ook als de stippen verborgen zijn (smal scherm)
+    if (W < 50 || H < 80) return;
     const key = grp.niveau + ":" + (grp.gemeente ?? -1) + ":" + W + "x" + H;
-    const left = 16, right = 16, top = 10, axisY = H - ATTR_H - 24;
+    const top = 34, right = 16, axisY = H - ATTR_H - 24;   // boven: strook voor de tip
+    // gebieden met precies 0%: één bak links van de as, zodat ze de kleine aandelen niet bedekken
+    const nZero = rk.rows.filter((r) => r.waar === 0).length;
+    const zr = nZero ? Math.min((axisY - top) / 2 - 14, 10 + 2.2 * Math.sqrt(nZero)) : 0;
+    const left = nZero ? 2 * zr + 26 : 16;
     const refTab = grp.niveau === "gemeente" ? L.sumTables(perBuurt, idx.alle) : L.sumTables(perBuurt, idx.perGem[grp.gemeente]);
     const refE = L.evaluate(refTab, state.op);
     const ref = share(refE.waar, refE.totaal);
@@ -643,17 +709,43 @@ class Rang {
     A.text.labelAt(`${grp.niveau === "gemeente" ? "Zuid-Holland" : geb.gemeenten[grp.gemeente][1]} ${fmtP(ref)}`,
       [x(ref) + (x(ref) > W * 0.7 ? -5 : 5), top + 6], "lab-muted", { anchor: x(ref) > W * 0.7 ? "end" : "start" });
 
-    // posities: op de x-as het aandeel, dan uit elkaar gezet
+    // posities: op de x-as het aandeel, dan uit elkaar gezet. Gebieden met precies 0% worden één bak bij 0.
     const cy = top + (axisY - top) / 2 + 6;
-    const wanted = rk.rows.map((r) => Circles.circleAt([x(r.aandeel), cy], rad(r.totaal)));
+    const live = [], zero = [];
+    rk.rows.forEach((r, i) => (r.waar === 0 ? zero : live).push(i));
+    const liveKey = live.join(",");
+    const wanted = live.map((i) => Circles.circleAt([x(rk.rows[i].aandeel), cy], rad(rk.rows[i].totaal)));
     const opts = { padding: 1, min: top + 14, max: axisY - 2, shrink: true };
-    if (this.placed) opts.previous = { circles: this.placed, keep: "sides" };
-    this.placed = Separate.circlesAlongAxis(wanted, "x", opts, this.placed || undefined);
+    if (this.placedLive && this.liveKey === liveKey) opts.previous = { circles: this.placedLive, keep: "sides" };
+    this.placedLive = Separate.circlesAlongAxis(wanted, "x", opts, this.liveKey === liveKey ? this.placedLive : undefined);
+    this.liveKey = liveKey;
+    this.placed = [];
+    live.forEach((i, j) => { this.placed[i] = this.placedLive[j]; });
+    if (zero.length) {
+      const zx = zr + 4;
+      const zc = Circles.circleAt([zx, cy], zr);
+      A.visuals.circleAt("zero-bin", [zx, cy], zr);
+      A.text.labelAt(String(zero.length), [zx, cy], "zero-n", { anchor: "middle" });
+      A.text.labelAt(zero.length === 1 ? (grp.niveau === "gemeente" ? "gemeente" : "wijk") : grp.niveau === "gemeente" ? "gemeenten" : "wijken",
+        [2, cy + zr + 11], "lab-muted", { anchor: "start" });
+      A.text.labelAt("met 0%", [2, cy + zr + 25], "lab-muted", { anchor: "start" });
+      for (const i of zero) this.placed[i] = zc;
+    }
     const selIdx = this.selectedIndex();
+    // namen bij de drie hoogste en bij het gekozen gebied
+    const named = new Set(rk.ranked.slice(0, 3).map((r) => rk.rows.indexOf(r)));
+    if (selIdx >= 0 && rk.rows[selIdx].waar > 0) named.add(selIdx);
+    for (const i of named) {
+      const c = Circles.center(this.placed[i]), rr = Circles.radius(this.placed[i]).value;
+      const end = c.x > W * 0.75;
+      A.text.labelAt(rk.rows[i].naam, [c.x + (end ? -rr - 3 : rr + 3), c.y - rr - 6], i === selIdx ? "lab-strong" : "lab-muted", { anchor: end ? "end" : "start" });
+    }
     VQ.Reactive.block(() => {
       rk.rows.forEach((r, i) => {
-        Circles.copy(this.placed[i], this.dots[i]);
         const d = this.dots[i];
+        if (r.waar === 0) { d.visible.value = false; return; }
+        d.visible.value = true;
+        Circles.copy(this.placed[i], d);
         d.applyStyleDirective(r.klein ? "small" : "@class-remove small");
         d.applyStyleDirective(i === selIdx ? "sel" : "@class-remove sel");
         Svg(d).setAttribute("aria-label", `${r.naam}: ${fmtP(r.aandeel)} voldoet, ${fmtN(r.totaal)} woningen${r.klein ? ", te klein voor de ranglijst" : `, plaats ${r.rang} van ${rk.ranked.length}`}`);
@@ -661,10 +753,15 @@ class Rang {
     });
     this.drawTip();
 
+  }
+  renderText(grp, rk) {
+    const selIdx = this.selectedIndex();
     // tekst en tabel
     $("rang-titel").textContent = `${grp.titel} · ${state.op === "EN" ? "aandeel dat aan de regel voldoet" : "aandeel dat voldoet aan " + L.OPS[state.op].label}`;
     $("rang-terug").hidden = grp.niveau === "gemeente";
-    $("rang-zin").textContent = grp.niveau === "gemeente"
+    $("rang-zin").textContent = matchMedia("(max-width: 599px)").matches
+      ? `${grp.niveau === "gemeente" ? "Gemeenten" : "Wijken"} van hoog naar laag, naar het aandeel woningen dat voldoet. Tik op een naam om dat gebied te kiezen.`
+      : grp.niveau === "gemeente"
       ? "Elke stip is een gemeente, groter bij meer woningen. De as is een wortelschaal, zodat de kleine aandelen niet op één hoop liggen. Klik op een stip om die gemeente te kiezen en haar wijken te zien."
       : "Elke stip is een wijk, groter bij meer woningen (wortelschaal). Klik op een stip om die wijk te kiezen.";
     $("rang-klein").textContent = rk.klein.length
@@ -672,15 +769,41 @@ class Rang {
       : `Gebieden met minder dan ${L.MIN_HOMES} woningen zouden grijs staan en niet meetellen; die zijn er hier niet.`;
     const ol = $("rang-lijst");
     ol.innerHTML = "";
+    const maxA = Math.max(...rk.rows.map((r) => r.aandeel), 1e-9);
     for (const r of [...rk.ranked, ...rk.klein]) {
       const li = document.createElement("li");
-      if (r.klein) li.className = "klein";
+      li.className = "rang-row" + (r.klein ? " klein" : "") + (rk.rows.indexOf(r) === selIdx ? " sel" : "");
+      const nr = document.createElement("span");
+      nr.className = "num muted-nr"; nr.textContent = r.klein ? "–" : r.rang;
       const btn = document.createElement("button");
       btn.type = "button";
       btn.textContent = r.naam;
+      btn.title = `${r.naam}: ${fmtN(r.waar)} van ${fmtN(r.totaal)} woningen${r.klein ? " (te klein voor de ranglijst)" : ""}`;
       btn.addEventListener("click", () => this.pick(rk.rows.indexOf(r)));
-      li.append(btn, ` ${fmtP(r.aandeel)} (${fmtN(r.waar)} van ${fmtN(r.totaal)})${r.klein ? " · te klein" : ""}`);
+      const bar = document.createElement("span");
+      bar.className = "rang-mini"; bar.setAttribute("aria-hidden", "true");
+      bar.innerHTML = `<i style="width:${Math.round((r.aandeel / maxA) * 100)}%"></i>`;
+      const pct = document.createElement("span");
+      pct.className = "pct num"; pct.textContent = fmtP(r.aandeel);
+      li.append(nr, btn, bar, pct);
+      if (r.waar === 0 && !r.klein) li.classList.add("rang-zero");
       ol.append(li);
+    }
+    // smal scherm: de rijen met 0% samen achter één rij die openklapt
+    const zeros = [...ol.querySelectorAll("li.rang-zero")];
+    if (zeros.length > 3 && matchMedia("(max-width: 599px)").matches) {
+      const open = this.zeroOpen === grp.niveau + (grp.gemeente ?? "");
+      const tg = document.createElement("li");
+      tg.className = "rang-zero-toggle";
+      const b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("aria-expanded", open);
+      const nm = grp.niveau === "gemeente" ? "gemeenten" : "wijken";
+      b.textContent = open ? `▾ ${zeros.length} ${nm} met 0% verbergen` : `▸ ${zeros.length} ${nm} met 0%`;
+      b.addEventListener("click", () => { this.zeroOpen = open ? null : grp.niveau + (grp.gemeente ?? ""); this.renderText(grp, rk); $("rang-lijst").querySelector(".rang-zero-toggle button")?.focus(); });
+      tg.append(b);
+      zeros[0].before(tg);
+      if (!open) for (const z of zeros) z.classList.add("rang-zero-hidden");
     }
     this.div.setAttribute("aria-label", `${grp.titel}, gesorteerd naar aandeel dat voldoet. Hoogste: ${rk.ranked[0] ? rk.ranked[0].naam + " " + fmtP(rk.ranked[0].aandeel) : "–"}. Laagste: ${rk.ranked.length ? rk.ranked[rk.ranked.length - 1].naam + " " + fmtP(rk.ranked[rk.ranked.length - 1].aandeel) : "–"}.`);
   }
@@ -707,7 +830,7 @@ class Rang {
     const txt = `${r.naam}: ${fmtP(r.aandeel)}` + (r.klein ? " (te klein)" : ` · #${r.rang}`);
     const size = this.tipLayer.text.measure(txt, "lab-strong");
     const w = size.width + 14, h = 24;
-    const bx = clamp(c.x - w / 2, 2, W - w - 2), by = Math.max(2, c.y - VQ.Circles.radius(this.placed[i]).value - h - 6);
+    const bx = clamp(c.x - w / 2, 2, W - w - 2), by = 4;   // in de strook bovenaan: dekt geen buren af
     VQ.Reactive.block(() => {
       VQ.Boxes.box([bx, by], w, h, this.tipBox);
       this.tipText.value = txt;
@@ -727,26 +850,103 @@ function setStatus(text, err = false) {
   $("status-text").textContent = text;
 }
 
+// ---------------------------------------------------------------- laadbalk (bytes, over beide bestanden)
+const SIZES = { "data/woningen.bin.gz": 3662519, "data/gebouwen.bin.gz": 5513367, "data/gebieden.json": 257497 };
+const prog = { got: {}, total: {} };
+function progress() {
+  let got = 0, total = 0;
+  for (const k of Object.keys(SIZES)) { total += prog.total[k] || SIZES[k]; got += Math.min(prog.got[k] || 0, prog.total[k] || SIZES[k]); }
+  const f = total ? got / total : 0;
+  const el = $("progress");
+  el.dataset.state = f >= 0.999 ? "done" : f > 0 ? "" : "indeterminate";
+  el.querySelector("i").style.width = (f * 100).toFixed(1) + "%";
+  el.setAttribute("aria-valuenow", Math.round(f * 100));
+  // tekst met percentage: eerst de pagina (woningen), daarna de gebouwen voor de lens
+  const part = (k) => Math.min(1, (prog.got[k] || 0) / (prog.total[k] || SIZES[k]));
+  const st = $("status");
+  if (!st.hidden && st.dataset.state === "loading") $("status-text").textContent = `Gegevens laden… ${Math.round(part("data/woningen.bin.gz") * 100)}% van 3,7 MB`;
+  const ks = $("kaart-status");
+  if (!ks.hidden && ks.classList.contains("chip") && ks.dataset.state === "loading" && prog.got["data/gebouwen.bin.gz"])
+    ks.querySelector("span").textContent = `Gebouwen voor de lens laden… ${Math.round(part("data/gebouwen.bin.gz") * 100)}%`;
+  return f;
+}
+
+// Haalt een bestand op en telt de bytes mee voor de laadbalk.
+async function fetchBytes(url) {
+  const file = url.split("/").pop();
+  let r;
+  try { r = await fetch(url); } catch { throw new Error(`${file} laadt niet (geen verbinding?)`); }
+  if (!r.ok) throw new Error(`${file} laadt niet (HTTP ${r.status})`);
+  const len = Number(r.headers.get("content-length")) || 0;
+  if (len && !r.headers.get("content-encoding")) prog.total[url] = len;
+  if (!r.body || !r.body.getReader) { const b = new Uint8Array(await r.arrayBuffer()); prog.got[url] = b.length; progress(); return b; }
+  const reader = r.body.getReader(), parts = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); n += value.length;
+    prog.got[url] = n; progress();
+  }
+  prog.total[url] = Math.max(n, prog.total[url] || 0); prog.got[url] = n; progress();
+  const out = new Uint8Array(n);
+  let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
 async function loadBin(url = "data/woningen.bin.gz") {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`${url.split("/").pop()}: HTTP ${r.status}`);
-  const raw = new Uint8Array(await r.arrayBuffer());
-  if (!L.isGzip(raw)) return raw.buffer; // de server heeft al uitgepakt
-  if (typeof DecompressionStream === "undefined") throw new Error("deze browser kan gzip niet uitpakken (DecompressionStream ontbreekt)");
+  const raw = await fetchBytes(url);
+  if (!L.isGzip(raw)) return raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength); // de server heeft al uitgepakt
+  if (typeof DecompressionStream === "undefined") throw new Error("deze browser kan de gegevens niet uitpakken (DecompressionStream ontbreekt); gebruik een recente browser");
   const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"));
   return await new Response(stream).arrayBuffer();
 }
 
+function setBusy(on) {
+  for (const el of document.querySelectorAll(".bar select, .bar button")) el.disabled = on;
+  $("verdict").setAttribute("aria-busy", on ? "true" : "false");
+  if (!on) syncControls();
+}
+
+// hoogte van de vaste keuzebalk, voor scroll-padding en de kaarthoogte
+function watchBar() {
+  const bar = document.querySelector(".bar");
+  const set = () => {
+    const sticky = getComputedStyle(bar).position === "sticky";
+    document.documentElement.style.setProperty("--bar-h", sticky ? bar.offsetHeight + "px" : "0px");
+  };
+  set();
+  if ("ResizeObserver" in window) new ResizeObserver(set).observe(bar);
+  addEventListener("resize", set);
+}
+
 async function main() {
+  watchBar();
+  const narrow = matchMedia("(max-width: 599px)").matches;
+  // op een telefoon: uitleg dicht, ranglijst als lijst open; legenda open op een groot scherm
+  if (narrow) for (const d of document.querySelectorAll(".u-sec")) d.open = false;
+  if (narrow) document.querySelector(".rang-tabel").open = true;
+  if (!narrow) $("legend-box").open = true;
+  setBusy(true);
+  setStatus("Gegevens laden…");
+  // kaart en lens hangen niet van de gegevens af: meteen starten (VisQuill eerst)
+  const vqP = import(VQ_URL).catch((e) => { console.warn(e); throw new Error("de grafiekbibliotheek (VisQuill) laadt niet; controleer de verbinding"); });
+  const early = L.parseHash(location.hash);
+  if (early.kaart) { const [z, la, lo] = early.kaart; if (z >= 7 && z <= 18 && la >= 51.3 && la <= 52.7 && lo >= 3.2 && lo <= 5.8) state.kaart = early.kaart; }
+  const mapP = Promise.all(MAP_SCRIPTS.map(loadScript));
+  Promise.all([vqP, mapP]).then(([vq]) => { VQ = vq; startKaart(); })
+    .catch((e) => kaartStatus("De kaart laadt niet: " + e.message + ". De rest van de pagina werkt wel.", true));
+  let gebouwenP = null;
   try {
-    setStatus("Gegevens laden (3,7 MB)…");
-    const gebouwenP = loadBin("data/gebouwen.bin.gz");
-    gebouwenP.catch(() => {});
     const [g, buf, vq] = await Promise.all([
-      fetch("data/gebieden.json").then((r) => { if (!r.ok) throw new Error(`gebieden.json: HTTP ${r.status}`); return r.json(); }),
+      fetchBytes("data/gebieden.json").then((b) => JSON.parse(new TextDecoder().decode(b))),
       loadBin(),
-      import(VQ_URL).catch((e) => { throw new Error("de grafiekbibliotheek (VisQuill) laadt niet: " + e.message); }),
+      vqP,
     ]);
+    // pas na de woningen de gebouwen (5,5 MB) voor de lens: de pagina zelf eerst
+    gebouwenP = loadBin("data/gebouwen.bin.gz");
+    gebouwenGestart = true;
+    gebouwenP.catch(() => {});
     VQ = vq;
     geb = g;
     data = L.decodeWoningen(buf);
@@ -761,8 +961,8 @@ async function main() {
     for (const el of document.querySelectorAll("[data-bron]")) el.textContent = geb.meta.bronnen?.[el.dataset.bron] ?? "–";
     $("gemaakt").textContent = new Date(geb.meta.gemaakt).toLocaleDateString("nl-NL", { day: "numeric", month: "long", year: "numeric" });
 
-    const s = L.parseHash(location.hash);
-    state.thr = s.thr; state.op = s.op; state.area = validArea(s.area) ? s.area : { niveau: "provincie", index: -1 };
+    const s = readHash();
+    state.thr = s.thr; state.op = s.op; state.area = s.area;
     if (s.kaart) state.kaart = s.kaart;
 
     initControls();
@@ -774,12 +974,32 @@ async function main() {
     views = [new DrempelPanel("bomen"), new DrempelPanel("kroon"), new DrempelPanel("afstand"), new Venn(), new Tegen(), new Rang()];
     areaDirty = true;
     run();
+    setBusy(false);
     document.documentElement.dataset.ready = "true";
-    startKaart(gebouwenP);
   } catch (e) {
-    console.error(e);
-    setStatus("Er ging iets mis: " + e.message + ". Probeer de pagina opnieuw te laden.", true);
+    console.warn(e.message || e);
+    const msg = "Er ging iets mis: " + e.message + ".";
+    setStatus(msg + " Probeer de pagina opnieuw te laden.", true);
+    $("v-aantal").textContent = "–"; $("v-zin").textContent = "De gegevens konden niet worden geladen.";
+    $("verdict").setAttribute("aria-busy", "false");
+    $("progress").dataset.state = "done";
+    if (!kaartData) kaartStatus("De lens kan niet tellen: de gegevens laden niet. Probeer de pagina opnieuw te laden.", true);
     document.documentElement.dataset.ready = "error";
+    return;
+  }
+  // gebouwen voor de lens
+  try {
+    if (kaart && kaartLoaded) kaartStatus("Gebouwen voor de lens laden…", false, true);
+    const gbuf = await gebouwenP;
+    const gb = G.decodeGebouwen(gbuf);
+    kaartData = { gb, grid: G.buildGrid(gb) };
+    if (kaart) { kaart.setData(kaartData.gb, kaartData.grid); if (kaartLoaded) kaartStatus(null); }
+  } catch (e) {
+    console.warn(e.message || e);
+    gebouwenFout = true;
+    kaartStatus("De lens kan niet tellen: " + e.message + ". De rest van de pagina werkt wel.", true);
+  } finally {
+    $("progress").dataset.state = "done";
   }
 }
 
@@ -796,10 +1016,13 @@ function areaShares() {
   };
 }
 
-function kaartStatus(text, err = false) {
+// melding op de kaart: midden (laden of fout) of als klein label linksboven (chip: kaart werkt al)
+function kaartStatus(text, err = false, chip = false) {
   const el = $("kaart-status");
   if (!text) { el.hidden = true; return; }
+  if (el.dataset.state === "error" && !err && !el.hidden) return;   // een fout blijft staan
   el.hidden = false; el.dataset.state = err ? "error" : "loading";
+  el.classList.toggle("chip", chip);
   el.querySelector("span").textContent = text;
 }
 
@@ -832,28 +1055,33 @@ function renderLegend() {
   if ($("legend").innerHTML !== html) $("legend").innerHTML = html;
 }
 
-async function startKaart(gebouwenP) {
+let kaartData = null, kaartLoaded = false, gebouwenFout = false, gebouwenGestart = false;
+function startKaart() {
   try {
-    if (typeof maplibregl === "undefined" || typeof pmtiles === "undefined") throw new Error("de kaartbibliotheek (MapLibre) laadt niet");
-    kaartStatus("Gebouwen laden (5,5 MB)…");
-    const buf = await gebouwenP;
-    const gb = G.decodeGebouwen(buf);
-    const grid = G.buildGrid(gb);
-    kaartStatus("Kaart laden…");
+    if (typeof maplibregl === "undefined" || typeof pmtiles === "undefined") throw new Error("de kaartbibliotheek (MapLibre) laadt niet. Controleer de verbinding");
+    kaartStatus("Kaart starten…");
     kaart = createKaart({
-      VQ, L, G, gb, grid, geb, state, container: $("kaart"), fmtN, fmtP,
-      areaShares,
-      onStatus: () => kaartStatus(null),
+      VQ, L, G, state, container: $("kaart"), fmtN, fmtP,
+      gb: kaartData && kaartData.gb, grid: kaartData && kaartData.grid,
+      geb: () => geb,
+      areaShares: () => (perBuurt && idx ? areaShares() : null),
+      onStatus: () => {
+        kaartLoaded = true;
+        if (document.documentElement.dataset.ready === "error" || gebouwenFout) return;   // foutmelding laten staan
+        kaartStatus(kaartData ? null : gebouwenGestart ? "Gebouwen voor de lens laden…" : "Wacht op de gegevens…", false, true);
+      },
+      onError: (text) => { kaart = null; kaartStatus(text, true); },
+      onNotice: (text) => kaartStatus(text, true, true),
       onLens: lensSentence,
       onView: writeHash,
     });
-    if (state.area.niveau !== "provincie" && !state.kaart) kaart.fitArea(state.area);
-    kaart.update();
-    renderLegend();
+    if (geb && state.area.niveau !== "provincie" && !state.kaart) kaart.fitArea(state.area);
+    if (perBuurt) { kaart.update(); renderLegend(); }
     window.__kaart = kaart;
   } catch (e) {
-    console.error(e);
-    kaartStatus("De kaart laadt niet: " + e.message + ". De rest van de pagina werkt wel.", true);
+    console.warn(e.message || e);
+    kaart = null;
+    kaartStatus((/^De |^Deze /.test(e.message) ? e.message : "De kaart laadt niet: " + e.message + ".") + " De rest van de pagina werkt wel.", true);
   }
 }
 

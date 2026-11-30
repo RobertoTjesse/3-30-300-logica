@@ -46,7 +46,7 @@ button, input, select { font: inherit; color: inherit; }
 .lead { margin: 10px 0 0; max-width: 74ch; color: var(--fg-2); }
 
 /* ---------- keuzebalk ---------- */
-.bar { position: sticky; top: 0; z-index: 10; background: color-mix(in srgb, var(--card) 92%, transparent);
+.bar { position: sticky; top: 0; z-index: 10; background: var(--card);
   backdrop-filter: blur(6px); border-bottom: 1px solid var(--line); }
 .bar-in { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 18px; padding-top: 10px; padding-bottom: 10px; }
 .field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
@@ -189,16 +189,17 @@ select { min-height: 38px; padding: 0 30px 0 10px; border: 1px solid var(--line-
   .logic-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
-  body { font-size: 15px; }
+  body { font-size: 16px; }
   .card { padding: 14px; margin: 14px 0; }
-  .bar { position: static; }
+  .bar { position: relative; }
   .bar-in { gap: 10px; }
   .field.area { flex-basis: 100%; }
-  .actions { width: 100%; }
-  .actions .btn { flex: 1; justify-content: center; }
+  .actions { width: auto; margin-left: auto; align-self: flex-end; }
+  .actions .btn { width: 44px; padding: 0; justify-content: center; }
+  .btn-txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .seg button { padding: 0 11px; }
   .viz-venn { height: 300px; }
 }
-@media (max-width: 620px) { .viz-tegen { height: 330px; } }
 
 /* ---------- kaart met lens (bovenaan) ---------- */
 .hero { padding: 22px 0 6px; }
@@ -248,9 +249,167 @@ select { min-height: 38px; padding: 0 30px 0 10px; border: 1px solid var(--line-
 .vq-lens-move:hover, .vq-lens-knob:hover, .vq-lens-move:focus-visible, .vq-lens-knob:focus-visible { stroke-width: 4; outline: none; }
 .vq-lens-move:focus-visible { stroke: var(--accent); } .vq-lens-knob:focus-visible { stroke: #38bdf8; }
 @media (max-width: 560px) {
-  .kaart { height: max(62vh, 420px); }
   .hero-head h2 { font-size: 19px; }
   .vq-lens-cap { font-size: 10px; }
   .vq-lens-band { stroke-width: 16; }
 }
 .vq-lens-grid { fill: none; stroke: #0f172a; stroke-width: 1; stroke-dasharray: 2 4; stroke-opacity: .45; }
+
+/* ================================================================ ronde 3: responsiviteit en toestanden */
+html { scroll-padding-top: calc(var(--bar-h, 0px) + 8px); }
+/* WebKit/Safari: grafieken worden opnieuw getekend; zonder dit springt de pagina (scroll anchoring) */
+.viz, .kaart, .tt-wrap, .rang-tabel, .panels, .verdict { overflow-anchor: none; }
+.bar { backdrop-filter: none; }
+.ico { width: 18px; height: 18px; fill: currentColor; flex: none; }
+.btn { gap: 6px; }
+.btn:disabled, .seg button:disabled, select:disabled { opacity: .45; cursor: not-allowed; }
+.btn:disabled:hover { background: var(--card); }
+
+/* laadbalk onder de keuzebalk */
+.progress { position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: transparent; pointer-events: none; }
+.progress i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s ease-out; }
+.progress[data-state="indeterminate"] i { width: 30%; animation: indet 1.2s ease-in-out infinite; }
+.progress[data-state="done"] { opacity: 0; transition: opacity .4s .3s; }
+@keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+
+/* skelet tijdens het laden */
+.skel { display: inline-block; height: .9em; border-radius: 6px; background: linear-gradient(90deg, var(--soft), var(--line), var(--soft));
+  background-size: 200% 100%; animation: shimmer 1.4s linear infinite; vertical-align: middle; }
+.skel-num { width: 6.5ch; height: .8em; }
+.skel-line { display: block; width: 100%; max-width: 60ch; margin: 6px 0; }
+.skel-line.short { width: 55%; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .skel, .progress[data-state="indeterminate"] i { animation: none; } }
+.top-out .verdict { margin-top: 16px; margin-bottom: 0; }
+.top-out .status { margin: 16px 0 0; }
+
+/* kaart: hoogte = scherm min keuzebalk, begrensd */
+.hero { padding-top: 18px; }
+.kaart { height: clamp(300px, calc(100svh - var(--bar-h, 0px) - 28px), 760px); }
+@media (max-width: 700px) and (orientation: portrait) { .kaart { height: clamp(360px, 70svh, 640px); } }
+.kaart > .kaart-coop { z-index: 4; bottom: 28px; font-family: var(--font); }   /* boven de lens, niet over het VisQuill-label */
+.howto { margin-top: 4px; font-size: 14px; color: var(--muted); max-width: 86ch; }
+.howto summary, .legend-box summary { cursor: pointer; color: var(--accent); font-size: 14px; min-height: 28px; display: inline-flex; align-items: center; }
+.howto p { margin: 4px 0 0; }
+.legend-box { font-size: 13px; }
+.legend-box[open] summary { margin-bottom: 4px; }
+@media (max-width: 600px) {
+  .lg-row { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+  .lg-row b { grid-column: 1 / -1; }
+  .lg { white-space: normal; }
+}
+.maplibregl-ctrl button:focus-visible { outline: 3px solid var(--ring); outline-offset: 1px; box-shadow: none; }
+.maplibregl-ctrl-scale { margin-bottom: 30px !important; }   /* boven het VisQuill-label, niet erover */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .kaart-map canvas { filter: brightness(.78) contrast(1.06); }
+}
+
+/* lage schermen (telefoon dwars): keuzebalk niet vast, kaart past in beeld */
+@media (max-height: 500px) {
+  .bar { position: relative; }
+  .kaart { height: clamp(260px, calc(100svh - 16px), 760px); }
+  .top { padding: 14px 0 12px; }
+}
+
+/* 561–900 px: keuzebalk op één rij, knoppen als pictogram */
+@media (min-width: 561px) and (max-width: 900px) {
+  .bar-in { flex-wrap: nowrap; gap: 10px; align-items: flex-end; }
+  .field.area { flex: 1 1 auto; }
+  .selects { flex-wrap: nowrap; }
+  .selects select { flex: 1 1 0; }
+  .btn-txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .actions .btn { width: 44px; padding: 0; justify-content: center; }
+  .seg button { padding: 0 10px; }
+}
+
+/* drempels: onder 900 px één paneel tegelijk met tabbladen */
+.tabs { display: none; }
+@media (max-width: 899px) {
+  .tabs { display: flex; gap: 0; border: 1px solid var(--line-2); border-radius: var(--r-sm); overflow: hidden; margin-bottom: 12px; }
+  .tabs button { flex: 1; min-height: 44px; border: 0; border-right: 1px solid var(--line-2); background: var(--card); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; }
+  .tabs button:last-child { border-right: 0; }
+  .tabs button[aria-selected="true"] { background: var(--soft); box-shadow: inset 0 -3px 0 var(--accent); }
+  .tabs .crit-tag { min-width: 30px; height: 22px; font-size: 12px; }
+  .panels .panel { display: none; }
+  .panels .panel.active { display: block; }
+}
+
+/* grote raakvlakken op aanraakschermen */
+@media (pointer: coarse) {
+  select, .seg button, .btn, .num-in input, .tabs button { min-height: 44px; }
+  .seg button { min-width: 44px; }
+  .btn { min-width: 44px; }
+  .maplibregl-ctrl-group button { width: 44px !important; height: 44px !important; }
+  .rang-tabel summary, .howto summary, .legend-box summary, .u-sec summary { min-height: 44px; }
+}
+.vq-hit { fill: transparent; stroke: none; r: 22px; }
+.vq-handle.vq-hit, .vq-lens-move.vq-hit, .vq-lens-knob.vq-hit { fill: rgba(0,0,0,0.001); stroke: none; r: 22px; }
+.vq-handle-dot { fill: var(--card); stroke-width: 3; pointer-events: none; }
+.vq-handle-dot.vq-b { stroke: var(--c-b); } .vq-handle-dot.vq-k { stroke: var(--c-k); } .vq-handle-dot.vq-a { stroke: var(--c-a); }
+.vq-handle-dot.vq-focus { stroke-width: 5; }
+.vq-lens-move-dot { fill: rgb(255 255 255 / 88%); stroke: #0f172a; stroke-width: 2; pointer-events: none; }
+.vq-lens-knob-dot { fill: #0f172a; stroke: #fff; stroke-width: 2.5; pointer-events: none; }
+.vq-lens-move-dot.vq-focus, .vq-lens-knob-dot.vq-focus { stroke: #0284c7; stroke-width: 5; }
+.vq-lens-focus { fill: none; stroke: #0284c7; stroke-width: 3; stroke-dasharray: 4 3; pointer-events: none; }
+
+/* ranglijst: onder 600 px de lijst in plaats van de stippen */
+.rang-row { display: grid; grid-template-columns: 1.6em minmax(0, 1fr) 72px 5.2em; align-items: center; gap: 8px; }
+.rang-mini { height: 8px; border-radius: 4px; background: var(--soft); overflow: hidden; }
+.rang-mini i { display: block; height: 100%; background: var(--accent); }
+@media (max-width: 599px) {
+  .viz-rang { display: none; }
+  .rang-tabel ol { columns: 1; padding-left: 0; list-style: none; }
+  .rang-tabel li { padding: 2px 0; border-bottom: 1px solid var(--line); }
+  .rang-tabel li button { min-height: 44px; display: flex; align-items: center; text-decoration: none; color: var(--fg); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rang-tabel li .pct { text-align: right; font-variant-numeric: tabular-nums; }
+}
+.rang-tabel li.sel button { color: var(--accent); }
+
+/* uitleg als uitklapbare delen */
+.u-sec summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.u-sec summary::-webkit-details-marker { display: none; }
+.u-sec summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
+.u-sec[open] summary::before { transform: rotate(90deg); }
+.u-sec summary h3 { margin: 0; }
+@media (max-width: 600px) { .viz-venn { height: auto; aspect-ratio: 1 / 1.08; max-height: 520px; } }
+.vq-zero-bin { fill: var(--faint); fill-opacity: .35; stroke: var(--faint); stroke-width: 1; }
+.vq-zero-n { font-size: 11px; font-weight: 700; fill: var(--fg); dominant-baseline: central; }
+.rang-row .muted-nr { color: var(--muted); font-size: 13px; text-align: right; }
+@media (pointer: coarse) { .vq-dotr { stroke: rgba(0,0,0,0.001); stroke-width: 16px; } .vq-dotr.vq-sel { stroke: var(--fg); stroke-width: 2px; } }
+.kaart-status.chip { left: 12px; top: 12px; transform: none; padding: 6px 10px; font-size: 13px; gap: 8px; max-width: calc(100% - 80px); }
+.kaart-status.chip .spinner { width: 14px; height: 14px; border-width: 2px; }
+.kaart-status.chip[data-state="error"] .spinner { display: none; }
+/* de uitkomst verandert van lengte bij slepen en wisselen: vaste minimumhoogte, zodat de rest niet verspringt */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .vq-veil { fill: rgb(11 18 32 / 42%); }
+}
+/* N3: hoogte van de uitkomst = de gewone tekst; eigen drempels/operator staan in de tweede regel (vaste ruimte) */
+#v-op { min-height: calc(2 * 1.45em); line-height: 1.45; }
+@media (min-width: 1000px) { #v-op { min-height: 1.45em; } }
+.verdict[aria-busy="true"] #v-op { min-height: 0; }
+@media (max-width: 340px) { #v-op { min-height: calc(3 * 1.45em); } }
+
+/* N1: tabbladen onder 360 px alleen het gekleurde label */
+.tabs button { min-width: 0; }
+@media (max-width: 359px) { .tab-txt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
+/* N5: smalle ranglijst: kop "Ranglijst", geen lege ruimte */
+.rt-narrow { display: none; }
+@media (max-width: 599px) {
+  .rt-wide { display: none; } .rt-narrow { display: inline; }
+  .rang-nav { min-height: 0; }
+  .rang-nav:has(#rang-terug[hidden]) .rang-titel { font-size: 15px; }
+  #rang-klein { margin-top: 4px; }
+  .rang-tabel { margin-top: 4px; }
+  .rang-tabel ol { margin-top: 2px; }
+  /* N4: namen met puntjes, staafje 48 px, nullen samengevouwen */
+  .rang-row { grid-template-columns: 1.6em minmax(0, 1fr) 48px 4.6em; }
+  .rang-tabel li button { display: block; line-height: 44px; min-height: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; max-width: 100%; }
+}
+.rang-zero-hidden { display: none !important; }
+.rang-tabel li.rang-zero-toggle { display: block; }
+.rang-tabel li.rang-zero-toggle button { color: var(--accent); font-weight: 700; text-decoration: none; }
+@media (pointer: coarse) {
+  .maplibregl-ctrl-attrib.maplibregl-compact:not(.maplibregl-compact-show) { min-height: 44px; min-width: 44px; padding: 0; }
+  .maplibregl-ctrl-attrib-button { width: 44px !important; height: 44px !important; background-position: center !important; background-repeat: no-repeat !important; background-size: 24px 24px !important; }
+}
