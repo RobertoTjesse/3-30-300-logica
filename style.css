@@ -199,3 +199,58 @@ select { min-height: 38px; padding: 0 30px 0 10px; border: 1px solid var(--line-
   .viz-venn { height: 300px; }
 }
 @media (max-width: 620px) { .viz-tegen { height: 330px; } }
+
+/* ---------- kaart met lens (bovenaan) ---------- */
+.hero { padding: 22px 0 6px; }
+.hero-head h2 { font-size: 22px; }
+.hero-head .hint { max-width: 86ch; }
+.kaart { position: relative; height: clamp(460px, 72vh, 780px); margin-top: 14px; background: #e9edf1;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); overflow: hidden; }
+.kaart-map, .kaart-scene { position: absolute; inset: 0; }
+.kaart-map { z-index: 1; }
+.kaart-scene { z-index: 2; pointer-events: none; }
+.kaart.dragging .kaart-map { pointer-events: none; }
+.kaart-status { position: absolute; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; gap: 10px;
+  align-items: center; padding: 12px 16px; border-radius: var(--r); background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow);
+  max-width: calc(100% - 32px); }
+.kaart-status[data-state="error"] { color: var(--miss); border-color: var(--miss); }
+.kaart-status[data-state="error"] .spinner { display: none; }
+.hero-foot { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; }
+.lens-zin { margin: 0; font-size: 15px; color: var(--fg-2); min-height: 1.5em; max-width: 90ch; }
+.legend { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.lg-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.lg-row b { color: var(--fg-2); font-weight: 700; margin-right: 2px; }
+.lg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.lg i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgb(15 23 42 / 18%); }
+.maplibregl-ctrl-attrib { font-size: 11px; }
+
+/* lens (VisQuill, voorvoegsel vq-). De kaart is altijd licht, dus vaste kleuren. */
+.kaart-scene svg text { font-family: var(--font); }
+.vq-veil { fill: rgb(248 250 252 / 62%); stroke: none; }
+.vq-glass { fill: transparent; stroke: none; }
+.vq-lens-rim { fill: none; stroke: #0f172a; stroke-width: 2.5; }
+.vq-lens-ring { fill: none; stroke: rgb(255 255 255 / 85%); stroke-width: 6; stroke-opacity: .5; }
+.vq-lens-band { fill: none; stroke: #0f172a; stroke-width: 18; stroke-linecap: butt; stroke-linejoin: round; }
+.vq-lens-bar { stroke: #fff; stroke-width: 1; }
+.vq-lens-bar.vq-b { fill: #2f9e44; } .vq-lens-bar.vq-k { fill: #d49a12; } .vq-lens-bar.vq-a { fill: #3b6fd8; }
+.vq-lens-cap { fill: #f8fafc; font-size: 11px; font-weight: 700; text-anchor: middle; dominant-baseline: central; pointer-events: none; user-select: none; }
+.vq-lens-val { fill: #0f172a; font-size: 12px; font-weight: 700; text-anchor: middle; dominant-baseline: central; pointer-events: none;
+  paint-order: stroke; stroke: rgb(255 255 255 / 92%); stroke-width: 3.5px; stroke-linejoin: round; }
+.vq-lens-title { fill: #0f172a; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; font-weight: 700; dominant-baseline: central;
+  paint-order: stroke; stroke: rgb(255 255 255 / 90%); stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; }
+.vq-lens-pill { fill: rgb(255 255 255 / 93%); stroke: #0f172a; stroke-width: 1; rx: 10px; }
+.vq-lens-big { fill: #c2185b; font-size: 15px; font-weight: 700; dominant-baseline: central; }
+.vq-lens-small { fill: #334155; font-size: 11.5px; dominant-baseline: central; }
+.vq-lens-radius { fill: #0f172a; font-size: 12px; font-weight: 700; dominant-baseline: central;
+  paint-order: stroke; stroke: rgb(255 255 255 / 92%); stroke-width: 3.5px; stroke-linejoin: round; }
+.vq-lens-move { fill: rgb(255 255 255 / 85%); stroke: #0f172a; stroke-width: 2; r: 9px; cursor: move; touch-action: none; }
+.vq-lens-knob { fill: #0f172a; stroke: #fff; stroke-width: 2.5; r: 9px; cursor: ew-resize; touch-action: none; }
+.vq-lens-move:hover, .vq-lens-knob:hover, .vq-lens-move:focus-visible, .vq-lens-knob:focus-visible { stroke-width: 4; outline: none; }
+.vq-lens-move:focus-visible { stroke: var(--accent); } .vq-lens-knob:focus-visible { stroke: #38bdf8; }
+@media (max-width: 560px) {
+  .kaart { height: max(62vh, 420px); }
+  .hero-head h2 { font-size: 19px; }
+  .vq-lens-cap { font-size: 10px; }
+  .vq-lens-band { stroke-width: 16; }
+}
+.vq-lens-grid { fill: none; stroke: #0f172a; stroke-width: 1; stroke-dasharray: 2 4; stroke-opacity: .45; }

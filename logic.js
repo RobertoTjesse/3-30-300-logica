@@ -340,12 +340,19 @@ export function parseHash(hash) {
   let area = { niveau: "provincie", index: -1 };
   const g = p.get("gebied");
   if (g) { const m = /^(gemeente|wijk|buurt)-(\d+)$/.exec(g); if (m) area = { niveau: m[1], index: Number(m[2]) }; }
-  return { thr, op, area };
+  const out = { thr, op, area };
+  const k = /^(\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)$/.exec(p.get("kaart") || "");
+  if (k) {
+    const [z, la, lo] = [Number(k[1]), Number(k[2]), Number(k[3])];   // zoom, lat, lon
+    if (z <= 24 && Math.abs(la) <= 85 && Math.abs(lo) <= 180) out.kaart = [z, la, lo];
+  }
+  return out;
 }
 
-export function toHash({ thr, op, area }) {
+export function toHash({ thr, op, area, kaart }) {
   const p = new URLSearchParams();
   p.set("b", thr.bomen); p.set("k", thr.kroon); p.set("a", thr.afstand); p.set("op", op);
   if (area && area.niveau !== "provincie") p.set("gebied", `${area.niveau}-${area.index}`);
-  return "#" + p.toString();
+  if (kaart) p.set("kaart", kaart.join("/"));
+  return "#" + p.toString().replace(/%2F/g, "/");
 }

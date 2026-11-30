@@ -201,6 +201,11 @@ test("snap en URL-status", () => {
   assert.deepEqual(L.parseHash(L.toHash(s)), s);
   assert.deepEqual(L.parseHash(""), { thr: { ...L.DEFAULTS }, op: "EN", area: { niveau: "provincie", index: -1 } });
   assert.equal(L.parseHash("#op=XOR").op, "EN");
+  const k = { ...s, kaart: [14.5, 51.92, 4.47] };
+  assert.match(L.toHash(k), /kaart=14\.5\/51\.92\/4\.47/);
+  assert.deepEqual(L.parseHash(L.toHash(k)), k);
+  assert.equal(L.parseHash("#kaart=abc").kaart, undefined);
+  assert.equal(L.parseHash("#kaart=99/999/999").kaart, undefined);
 });
 
 test("classify is snel genoeg voor live slepen", () => {

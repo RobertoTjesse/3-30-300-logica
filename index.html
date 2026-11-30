@@ -10,6 +10,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -50,6 +51,22 @@
     </div>
   </div>
 </div>
+
+<section class="hero" aria-labelledby="lens-h">
+  <div class="wrap hero-head">
+    <h2 id="lens-h">Kijk door de lens</h2>
+    <p class="hint">De lens telt de woningen in de gebouwen eronder. Boven de rand: welk deel elk criterium haalt.
+      Onder de rand: welk deel alleen dát criterium mist. Schuif de kaart onder de lens door (op een telefoon met twee vingers), sleep het middelpunt,
+      of maak de lens groter met de knop op de rand. Het volgt de drempels en de keuze EN / 2 van 3 / OF hieronder.</p>
+  </div>
+  <div class="kaart" id="kaart" aria-label="Kaart van Zuid-Holland met een lens die woningen telt">
+    <div class="kaart-status" id="kaart-status" role="status"><div class="spinner" aria-hidden="true"></div><span>Kaart laden…</span></div>
+  </div>
+  <div class="wrap hero-foot">
+    <p id="lens-zin" class="lens-zin" aria-live="polite"></p>
+    <div class="legend" id="legend" aria-label="Legenda van de kaart"></div>
+  </div>
+</section>
 
 <main id="inhoud" class="wrap">
   <div id="status" class="status" role="status" aria-live="polite">
@@ -154,6 +171,20 @@
       drempel maakt van zo'n getal een ja of een nee. Dan telt de pagina hoe vaak elke combinatie voorkomt. Alles
       rekent in je browser, bij elke verandering opnieuw over alle woningen.</p>
 
+    <h3>De lens</h3>
+    <p>De lens bovenaan telt per gebouw. Voor elk gebouw met woningen staat het midden klaar, met de drie getallen
+      en het aantal woningen. Een gebouw telt mee als zijn midden binnen de straal van de lens ligt, gemeten in
+      meters over het aardoppervlak. Elk gebouw weegt met zijn aantal woningen. Een raster van vakjes van 250 m
+      zorgt dat alleen de gebouwen dicht bij de lens worden bekeken, zodat het tellen bij elke beweging opnieuw kan.</p>
+    <p>De gebouwen komen uit dezelfde kaarttegels als de kaart. Een gebouw op de rand van twee tegels staat in
+      beide; zulke dubbele stukken zijn samengevoegd. Daardoor tellen de gebouwen samen ≈ 1.802.021 woningen, 0,2%
+      meer dan de 1.797.970 woningen waarmee de rest van de pagina rekent. In heel Zuid-Holland voldoen volgens de
+      gebouwen 20.401 woningen aan de regel, tegen 20.393 per woning. Ook heeft een gebouw één waarde per
+      criterium, terwijl de woningen erin per woning iets kunnen verschillen. De lens is dus een benadering (≈); de
+      getallen verderop zijn per woning.</p>
+    <p>Op de kaart krijgt elk gebouw een kleur bij de huidige drempels: voldoet, mist alleen één criterium (welk),
+      mist er meer, of onbekend. Uitgezoomd kleuren buurten, wijken en gemeenten naar het aandeel woningen dat voldoet.</p>
+
     <h3>Waarom geen gemiddelde</h3>
     <p>Konijnendijk stelt de regel als drie minimums. Een woning met 20 bomen voor de deur en een park op 2 km haalt de
       regel niet. Bij een gemiddelde of een gewogen som zou die 20 bomen de 2 km goedmaken. Hier niet: EN is
@@ -184,7 +215,11 @@
       <li><b>300</b> (lopen naar groen): <span data-bron="300">–</span></li>
       <li>Gegevens gemaakt op <span id="gemaakt">–</span>, in <a href="https://github.com/RobertoTjesse/3-30-300-regel">3-30-300-regel</a>.</li>
       <li>De regel: Konijnendijk, C. C. (2023). Evidence-based guidelines for greener, healthier, more resilient neighbourhoods: Introducing the 3–30–300 rule. <i>Journal of Forestry Research</i>, 34, 821–830.</li>
-      <li>Grafieken gemaakt met <a href="https://visquill.com">VisQuill GDK</a> (niet-commerciële licentie).</li>
+      <li>Grafieken en lens gemaakt met <a href="https://visquill.com">VisQuill GDK</a> (niet-commerciële licentie).</li>
+      <li>Ondergrond: <a href="https://openfreemap.org">OpenFreeMap</a> (stijl Positron), © <a href="https://openmaptiles.org">OpenMapTiles</a>, gegevens © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-bijdragers. Kaart getekend met <a href="https://maplibre.org">MapLibre</a>.</li>
+      <li>Gebouwen en gebiedsgrenzen in de kaart: <code>data/kaart.pmtiles</code>, dezelfde tegels als
+        <a href="https://robertotjesse.github.io/3-30-300-afweging/">3-30-300-afweging</a>. De lijst gebouwen voor de lens is
+        daaruit gemaakt met de scripts in <a href="https://github.com/RobertoTjesse/3-30-300-logica/tree/main/tools"><code>tools/</code></a>.</li>
     </ul>
 
     <h3>Beperkingen</h3>
@@ -192,6 +227,7 @@
       <li>De drie getallen zijn modelwaarden, geen metingen bij de voordeur. Lees de uitleg bij
         <a href="https://robertotjesse.github.io/3-30-300-regel/uitleg/">3-30-300-regel</a> voor de keuzes per criterium.</li>
       <li>Loopafstanden zijn berekend tot 1275 m. Daarboven weten we alleen dat het verder is.</li>
+      <li>De lens telt gebouwen met hun midden binnen de cirkel. Een groot gebouw op de rand valt er dus helemaal in of helemaal uit.</li>
       <li>De drempels zijn instelbaar om te verkennen. De regel zelf is 3, 30 en 300.</li>
       <li>Een buurt of wijk met weinig woningen kan door toeval hoog of laag uitkomen.</li>
     </ul>
@@ -209,6 +245,8 @@
   <p>3-30-300 als logica · <a href="https://github.com/RobertoTjesse/3-30-300-logica">broncode</a></p>
 </footer>
 
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.0/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pmtiles@4.5.0/dist/pmtiles.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

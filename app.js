@@ -1,5 +1,7 @@
 // 3-30-300 als logica — pagina. Rekent met logic.js, tekent met VisQuill GDK (van de CDN, niet meegeleverd).
 import * as L from "./logic.js";
+import * as G from "./gebouwen.js";
+import { createKaart, KLEUR, areaBreaks, areaRamp } from "./kaart.js";
 
 const VQ_URL = "https://cdn.jsdelivr.net/npm/@visquill/visquill-gdk@1.1.0/visquill.es.js";
 let VQ; // de VisQuill-module, na laden
@@ -36,6 +38,7 @@ const state = { thr: { ...L.DEFAULTS }, op: "EN", area: { niveau: "provincie", i
 let geb, idx, data;
 let perBuurt, sel, sens, table, dist, selBuurten, curve;
 let views = [];
+let kaart = null;
 
 function areaName(a = state.area) {
   if (a.niveau === "gemeente") return geb.gemeenten[a.index][1];
@@ -78,6 +81,7 @@ function run() {
   renderVerdict();
   renderTruthTable();
   for (const v of views) v.render(ctx);
+  if (kaart) { kaart.update(); renderLegend(); }
   writeHash();
 }
 
@@ -102,6 +106,7 @@ function setArea(a) {
   if (a.niveau === state.area.niveau && a.index === state.area.index) return;
   state.area = a;
   fillSelects();
+  if (kaart) kaart.fitArea(a);
   schedule(true);
 }
 
@@ -722,9 +727,9 @@ function setStatus(text, err = false) {
   $("status-text").textContent = text;
 }
 
-async function loadBin() {
-  const r = await fetch("data/woningen.bin.gz");
-  if (!r.ok) throw new Error(`woningen.bin.gz: HTTP ${r.status}`);
+async function loadBin(url = "data/woningen.bin.gz") {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url.split("/").pop()}: HTTP ${r.status}`);
   const raw = new Uint8Array(await r.arrayBuffer());
   if (!L.isGzip(raw)) return raw.buffer; // de server heeft al uitgepakt
   if (typeof DecompressionStream === "undefined") throw new Error("deze browser kan gzip niet uitpakken (DecompressionStream ontbreekt)");
@@ -735,6 +740,8 @@ async function loadBin() {
 async function main() {
   try {
     setStatus("Gegevens laden (3,7 MB)…");
+    const gebouwenP = loadBin("data/gebouwen.bin.gz");
+    gebouwenP.catch(() => {});
     const [g, buf, vq] = await Promise.all([
       fetch("data/gebieden.json").then((r) => { if (!r.ok) throw new Error(`gebieden.json: HTTP ${r.status}`); return r.json(); }),
       loadBin(),
@@ -756,6 +763,7 @@ async function main() {
 
     const s = L.parseHash(location.hash);
     state.thr = s.thr; state.op = s.op; state.area = validArea(s.area) ? s.area : { niveau: "provincie", index: -1 };
+    if (s.kaart) state.kaart = s.kaart;
 
     initControls();
     fillSelects();
@@ -767,10 +775,85 @@ async function main() {
     areaDirty = true;
     run();
     document.documentElement.dataset.ready = "true";
+    startKaart(gebouwenP);
   } catch (e) {
     console.error(e);
     setStatus("Er ging iets mis: " + e.message + ". Probeer de pagina opnieuw te laden.", true);
     document.documentElement.dataset.ready = "error";
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Kaart met lens (bovenaan): laadt na de rest, zodat de pagina niet op de kaart wacht
+
+function areaShares() {
+  const tab = new Float64Array(L.NCODE);
+  const sh = (buurten) => { L.sumTables(perBuurt, buurten, tab); const e = L.evaluate(tab, state.op); return e.totaal ? e.waar / e.totaal : -1; };
+  return {
+    gemeenten: idx.perGem.map(sh),
+    wijken: idx.perWijk.map(sh),
+    buurten: Array.from({ length: idx.nb }, (_, i) => sh([i])),
+  };
+}
+
+function kaartStatus(text, err = false) {
+  const el = $("kaart-status");
+  if (!text) { el.hidden = true; return; }
+  el.hidden = false; el.dataset.state = err ? "error" : "loading";
+  el.querySelector("span").textContent = text;
+}
+
+let lensTimer = 0;
+function lensSentence(r) {
+  clearTimeout(lensTimer);
+  lensTimer = setTimeout(() => {
+    if (!r || !r.tot) { $("lens-zin").textContent = "Onder de lens staan geen woningen. Schuif de kaart naar bebouwing."; return; }
+    const straal = r.meters >= 1000 ? `${(r.meters / 1000).toLocaleString("nl-NL", { maximumFractionDigits: 1 })} km` : `${Math.round(r.meters / 10) * 10} m`;
+    const i = r.st.per.indexOf(Math.max(...r.st.per));
+    let z = `Onder de lens (straal ${straal}): ${fmtN(r.tot)} woningen in ${fmtN(r.gebouwen)} gebouwen. ` +
+      `${fmtP(r.ev.waar / r.tot)} voldoet ${opWords()}`;
+    z += r.ev.onbekend ? `, bij ${fmtN(r.ev.onbekend)} is het onbekend.` : ".";
+    if (r.st.per[i] > 0) z += ` ${fmtP(r.st.per[i] / r.tot)} mist alleen ${NAAM[L.CRIT[i]]}.`;
+    $("lens-zin").textContent = z;
+  }, 120);
+}
+
+function renderLegend() {
+  const op = state.op, t = state.thr;
+  const sw = (c, txt) => `<span class="lg"><i style="background:${c}"></i>${txt}</span>`;
+  let html = `<div class="lg-row"><b>Gebouwen</b> (inzoomen)` + sw(KLEUR.voldoet, op === "EN" ? "voldoet aan de regel" : `voldoet (${L.OPS[op].label})`);
+  if (op === "EN") html += sw(KLEUR.alleen.bomen, `mist alleen ${t.bomen} bomen`) + sw(KLEUR.alleen.kroon, `mist alleen ${t.kroon}% kroon`) + sw(KLEUR.alleen.afstand, `mist alleen ${t.afstand} m`) + sw(KLEUR.meer, "mist er meer");
+  else html += sw(KLEUR.meer, "voldoet niet");
+  html += sw(KLEUR.onbekend, "onbekend") + `</div>`;
+  const br = areaBreaks(op);
+  const lab = (x) => fmtP(x, x < 0.01 ? 1 : 0);
+  html += `<div class="lg-row"><b>Gebieden</b> (uitzoomen), aandeel dat voldoet` +
+    areaRamp.map((c, i) => sw(c, i === 0 ? `< ${lab(br[0])}` : i === areaRamp.length - 1 ? `≥ ${lab(br[i - 1])}` : `${lab(br[i - 1])}–${lab(br[i])}`)).join("") + `</div>`;
+  if ($("legend").innerHTML !== html) $("legend").innerHTML = html;
+}
+
+async function startKaart(gebouwenP) {
+  try {
+    if (typeof maplibregl === "undefined" || typeof pmtiles === "undefined") throw new Error("de kaartbibliotheek (MapLibre) laadt niet");
+    kaartStatus("Gebouwen laden (5,5 MB)…");
+    const buf = await gebouwenP;
+    const gb = G.decodeGebouwen(buf);
+    const grid = G.buildGrid(gb);
+    kaartStatus("Kaart laden…");
+    kaart = createKaart({
+      VQ, L, G, gb, grid, geb, state, container: $("kaart"), fmtN, fmtP,
+      areaShares,
+      onStatus: () => kaartStatus(null),
+      onLens: lensSentence,
+      onView: writeHash,
+    });
+    if (state.area.niveau !== "provincie" && !state.kaart) kaart.fitArea(state.area);
+    kaart.update();
+    renderLegend();
+    window.__kaart = kaart;
+  } catch (e) {
+    console.error(e);
+    kaartStatus("De kaart laadt niet: " + e.message + ". De rest van de pagina werkt wel.", true);
   }
 }
 
